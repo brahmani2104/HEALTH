@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Health</title>
+  <meta name="description" content="WHOOP-style health tracker: recovery, strain, sleep, food, fasting and cycle — standalone recreation." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div>
+      <h1 id="tab-title">Today</h1>
+      <p id="tab-subtitle" class="muted"></p>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Toggle light / dark mode" title="Light / dark">☀️</button>
+  </header>
+
+  <main id="app">
+    <!-- ============ TODAY ============ -->
+    <section class="tab-page" data-page="today">
+      <div class="dials" id="dials"></div>
+
+      <div class="card-grid" data-sortable="today">
+        <article class="card" data-card="fasting-timer">
+          <header class="card-head">
+            <span class="drag" draggable="true" title="Drag to move">⠿</span>
+            <h2>Fasting</h2>
+            <span class="summary" data-summary></span>
+            <button class="collapse" aria-label="Open / close">⌄</button>
+          </header>
+          <div class="card-body" id="fasting-timer-body"></div>
+        </article>
+
+        <article class="card" data-card="today-numbers">
+          <header class="card-head">
+            <span class="drag" draggable="true" title="Drag to move">⠿</span>
+            <h2>Today</h2>
+            <span class="summary" data-summary></span>
+            <button class="collapse" aria-label="Open / close">⌄</button>
+          </header>
+          <div class="card-body" id="today-numbers-body"></div>
+        </article>
+
+        <article class="card" data-card="coach">
+          <header class="card-head">
+            <span class="drag" draggable="true" title="Drag to move">⠿</span>
+            <h2>Coach</h2>
+            <span class="summary" data-summary></span>
+            <button class="collapse" aria-label="Open / close">⌄</button>
+          </header>
+          <div class="card-body" id="coach-body"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ============ SLEEP ============ -->
+    <section class="tab-page" data-page="sleep" hidden>
+      <div class="card-grid" data-sortable="sleep">
+        <article class="card" data-card="sleep-chart">
+          <header class="card-head">
+            <span class="drag" draggable="true" title="Drag to move">⠿</span>
+            <h2>Last 14 nights</h2>
+            <span class="summary" data-summary></span>
+            <button class="collapse" aria-label="Open / close">⌄</button>
+          </header>
+          <div class="card-body">
+            <div id="sleep-chart" class="sleep-chart"></div>
+            <div id="sleep-tooltip" class="tooltip" hidden></div>
+            <p class="muted small">Hover / tap a bar: date, Recovery %, bed → wake.</p>
+          </div>
+        </article>
+
+        <article class="card" data-card="sleep-detail">
+          <header class="card-head">
+            <span class="drag" draggable="true" title="Drag to move">⠿</span>
+            <h2>Last night</h2>
+            <span class="summary" data-summary></span>
+            <button class="collapse" aria-label="Open / close">⌄</button>
+          </header>
+          <div class="card-body" id="sleep-detail-body"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ============ STRAIN ============ -->
+    <section class="tab-page" data-page="strain" hidden>
+      <div class="card-grid" data-sortable="strain">
+        <article class="card" data-card="strain-detail">
+          <header class="card-head">
+            <span class="drag" draggable="true" title="Drag to move">⠿</span>
+            <h2>Strain</h2>
+            <span class="summary" data-summary></span>
+            <button class="collapse" aria-label="Open / close">⌄</button>
+          </header>
+          <div class="card-body" id="strain-body"></div>
+        </article>
+
+        <article class="card" data-card="gym">
+          <header class="card-head">
+            <span class="drag" draggable="true" title="Drag to move">⠿</span>
+            <h2>Gym</h2>
+            <span class="summary" data-summary></span>
+            <button class="collapse" aria-label="Open / close">⌄</button>
+          </header>
+          <div class="card-body">
+            <form id="gym-form" class="form">
+              <label>Exercise
+                <select name="exercise" id="gym-exercise"></select>
+              </label>
+              <div class="row">
+                <label>Minutes <input name="minutes" type="number" min="1" max="300" placeholder="30" /></label>
+                <label>Sets <input name="sets" type="number" min="1" max="20" placeholder="3" /></label>
+                <label>Reps <input name="reps" type="number" min="1" max="100" placeholder="12" /></label>
+              </div>
+              <div class="row">
+                <label>Dumbbell kg <input name="kg" type="number" min="0" step="0.5" placeholder="—" /></label>
+                <label>Device kcal <input name="deviceKcal" type="number" min="0" placeholder="screen kcal" /></label>
+              </div>
+              <label class="file-label">📷 Equipment screen photo
+                <input name="photo" type="file" accept="image/*" />
+              </label>
+              <p class="muted small">Photo analysis is a placeholder in this recreation — type the screen kcal above.</p>
+              <button type="submit" class="primary">Log gym</button>
+            </form>
+            <ul id="gym-list" class="list"></ul>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ============ FOOD ============ -->
+    <section class="tab-page" data-page="food" hidden>
+      <div class="card-grid" data-sortable="food">
+        <article class="card" data-card="enough">
+          <header class="card-head">
+            <span class="drag" draggable="true" title="Drag to move">⠿</span>
+            <h2>Enough?</h2>
+            <span class="summary" data-summary></span>
+            <button class="collapse" aria-label="Open / close">⌄</button>
+          </header>
+          <div class="card-body" id="enough-body"></div>
+        </article>
+
+        <article class="card" data-card="fasting-detail">
+          <header class="card-head">
+            <span class="drag" draggable="true" title="Drag to move">⠿</span>
+            <h2>Fasting</h2>
+            <span class="summary" data-summary></span>
+            <button class="collapse" aria-label="Open / close">⌄</button>
+          </header>
+          <div class="card-body" id="fasting-detail-body"></div>
+        </article>
+
+        <article class="card" data-card="food-log">
+          <header class="card-head">
+            <span class="drag" draggable="true" title="Drag to move">⠿</span>
+            <h2>Food</h2>
+            <span class="summary" data-summary></span>
+            <button class="collapse" aria-label="Open / close">⌄</button>
+          </header>
+          <div class="card-body">
+            <div id="recent-foods" class="chips"></div>
+            <form id="food-form" class="form">
+              <div class="row">
+                <label>Meal
+                  <select name="meal">
+                    <option value="lunch">Lunch</option>
+                    <option value="snack">Snack</option>
+                    <option value="dinner">Dinner</option>
+                  </select>
+                </label>
+                <label>Time <input name="time" type="time" /></label>
+              </div>
+              <label>Food <input name="name" list="food-presets" placeholder="e.g. chicken curry" required /></label>
+              <datalist id="food-presets"></datalist>
+              <div class="row">
+                <label>Qty <input name="qty" type="number" min="0.25" step="0.25" value="1" required /></label>
+                <label>Unit
+                  <select name="unit">
+                    <option value="g">grams</option>
+                    <option value="piece">pieces</option>
+                    <option value="plate">plate</option>
+                    <option value="bowl">bowl</option>
+                    <option value="cup">cup</option>
+                  </select>
+                </label>
+              </div>
+              <p class="muted small">South Indian curry oil is built into preset values — don't add oil separately.</p>
+              <div class="row">
+                <label class="check"><input type="checkbox" name="sharing" id="sharing" /> Sharing</label>
+                <label>People <input name="people" type="number" min="2" max="20" value="2" /></label>
+              </div>
+              <label class="file-label">📷 Meal photo
+                <input name="photo" type="file" accept="image/*" />
+              </label>
+              <p class="muted small">Photo calorie analysis is a placeholder here — the photo is kept with the meal.</p>
+              <button type="submit" class="primary">Log food</button>
+            </form>
+            <div id="food-list"></div>
+          </div>
+        </article>
+
+        <article class="card" data-card="water">
+          <header class="card-head">
+            <span class="drag" draggable="true" title="Drag to move">⠿</span>
+            <h2>Water</h2>
+            <span class="summary" data-summary></span>
+            <button class="collapse" aria-label="Open / close">⌄</button>
+          </header>
+          <div class="card-body" id="water-body"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ============ HISTORY ============ -->
+    <section class="tab-page" data-page="history" hidden>
+      <div id="history-list"></div>
+    </section>
+
+    <!-- ============ MORE ============ -->
+    <section class="tab-page" data-page="more" hidden>
+      <div class="card-grid" data-sortable="more">
+        <article class="card" data-card="appearance">
+          <header class="card-head">
+            <span class="drag" draggable="true" title="Drag to move">⠿</span>
+            <h2>Appearance</h2>
+            <span class="summary" data-summary></span>
+            <button class="collapse" aria-label="Open / close">⌄</button>
+          </header>
+          <div class="card-body">
+            <div class="segmented" id="theme-segmented">
+              <button data-theme-choice="auto">Auto</button>
+              <button data-theme-choice="light">Light</button>
+              <button data-theme-choice="dark">Dark</button>
+            </div>
+          </div>
+        </article>
+
+        <article class="card" data-card="targets">
+          <header class="card-head">
+            <span class="drag" draggable="true" title="Drag to move">⠿</span>
+            <h2>Targets</h2>
+            <span class="summary" data-summary></span>
+            <button class="collapse" aria-label="Open / close">⌄</button>
+          </header>
+          <div class="card-body">
+            <form id="targets-form" class="form"></form>
+          </div>
+        </article>
+
+        <article class="card" data-card="cycle">
+          <header class="card-head">
+            <span class="drag" draggable="true" title="Drag to move">⠿</span>
+            <h2>Cycle</h2>
+            <span class="summary" data-summary></span>
+            <button class="icon-btn small" id="cycle-info-btn" aria-label="How may I feel today">ⓘ</button>
+            <button class="collapse" aria-label="Open / close">⌄</button>
+          </header>
+          <div class="card-body" id="cycle-body"></div>
+        </article>
+
+        <article class="card" data-card="data">
+          <header class="card-head">
+            <span class="drag" draggable="true" title="Drag to move">⠿</span>
+            <h2>Data</h2>
+            <span class="summary" data-summary></span>
+            <button class="collapse" aria-label="Open / close">⌄</button>
+          </header>
+          <div class="card-body">
+            <p class="muted small">Demo data is clearly labelled and stored only in your browser (localStorage).</p>
+            <div class="row">
+              <button id="reset-layout" class="ghost">Reset layout</button>
+              <button id="reset-demo" class="ghost danger">Reset demo data</button>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <!-- Recovery why sheet -->
+  <div id="sheet-backdrop" hidden>
+    <div id="sheet" role="dialog" aria-modal="true">
+      <button id="sheet-close" class="icon-btn" aria-label="Close">✕</button>
+      <div id="sheet-content"></div>
+    </div>
+  </div>
+
+  <nav class="tab-bar" aria-label="Main">
+    <button data-tab="today" class="active"><span>◎</span>Today</button>
+    <button data-tab="sleep"><span>☾</span>Sleep</button>
+    <button data-tab="strain"><span>⚡</span>Strain</button>
+    <button data-tab="food"><span>🍽</span>Food</button>
+    <button data-tab="history"><span>▤</span>History</button>
+    <button data-tab="more"><span>•••</span>More</button>
+  </nav>
+
+  <script src="app.js"></script>
+</body>
+</html>
