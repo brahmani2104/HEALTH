@@ -1,7 +1,9 @@
 /* Health — standalone recreation matching the Muse Health app spec.
    No backend/accounts/personal data: localStorage only, DEMO seed labelled.
    Recovery: relevant available signals only, missing weights renormalise,
-   HRV/RHR only if manually entered — never faked. No sleep stages. */
+   HRV/RHR only if manually entered — never faked. No sleep stages.
+   AI photo analysis: bring-your-own-key (Gemini/OpenAI), browser-only;
+   key lives only in this browser's localStorage, never in the repo. */
 "use strict";
 const STORE_KEY="health-app-v2", DAY=86400000;
 const FOODS={
@@ -91,6 +93,7 @@ function hms(hours){const s=Math.max(0,Math.floor(hours*3600));return `${Math.fl
 function toLocalInput(iso){if(!iso)return"";const d=new Date(iso);return `${toKey(d)}T${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`}
 /* state */
 const DEFAULT_TARGETS={startWeightKg:72,targetWeightKg:68,kcal:1550,protein:110,waterMl:3000,steps:10000,restingKcal:1455,sleepNeedH:7.75,lunch:"13:00",snack:"17:00",dinner:"20:00",stop:"20:30",fastingH:16};
+const AI_DEFAULTS={provider:"gemini",apiKey:"",modelGemini:"gemini-2.0-flash",modelOpenai:"gpt-4o-mini"};
 function blankDay(){return{steps:null,activeKcal:null,waterMl:0,weightKg:null,sleep:null,meals:[],gym:[],mealPhotos:[],vitals:{hrv:null,rhr:null},fasting:{start:null,end:null,targetH:16,firstMeal:null,lastMeal:null},waterTicks:{warm:false,beforeLunch:false,beforeDinner:false}}}
 function demoState(){
  const days={},pat=[7.2,6.8,7.9,8.1,6.5,7.4,7,8.3,7.6,6.9,7.8,7.1,8,7.5,7.3,6.7,7.9,8.2,7,7.6,7.4];
@@ -107,11 +110,11 @@ function demoState(){
  const fs=new Date();fs.setHours(20,0,0,0);if(fs>new Date())fs.setDate(fs.getDate()-1);
  t.fasting.start=fs.toISOString();
  const flow={};for(let i=0;i<5;i++)flow[addDays(todayKey(),-18+i)]="flow"; // demo cycle
- return{demo:true,theme:"dark",targets:{...DEFAULT_TARGETS},days,
+ return{demo:true,theme:"dark",targets:{...DEFAULT_TARGETS},ai:{...AI_DEFAULTS},days,
  cycle:{enabled:true,flow,selected:todayKey(),month:todayKey().slice(0,7),pendingStart:null},
  layout:{order:{},closed:{}},enoughDismissed:null,historyDate:todayKey()};}
 let state=load();
-function load(){try{const r=localStorage.getItem(STORE_KEY);if(r){const s=JSON.parse(r);s.targets={...DEFAULT_TARGETS,...s.targets};return s}}catch(e){}
+function load(){try{const r=localStorage.getItem(STORE_KEY);if(r){const s=JSON.parse(r);s.targets={...DEFAULT_TARGETS,...s.targets};s.ai={...AI_DEFAULTS,...(s.ai||{})};return s}}catch(e){}
  const s=demoState();localStorage.setItem(STORE_KEY,JSON.stringify(s));return s}
 function save(){try{localStorage.setItem(STORE_KEY,JSON.stringify(state))}catch(e){alert("Storage full — remove a photo or reset demo data in More.")}}
 function day(key=todayKey()){if(!state.days[key])state.days[key]=blankDay();
@@ -187,6 +190,118 @@ function verdictFor(key){const d=day(key),def=round(burn(d)-eaten(d)),rec=recove
   :def<=0?"Fix: trim ~300 kcal tomorrow, keep protein."
   :"Keep: this day supports the goal. Repeat it.";
  return{lines,fix,pace,deficit:def}}
+
+/* AI photo analysis (bring-your-own-key, browser-only, no backend).
+   The key is stored only in localStorage on this device. A photo is sent
+   to the chosen provider only when the user taps Analyse. */
+let aiDraft=null,aiNotice="",mealPhotoDraft=null,equipDraft=null;
+function aiSettings(){return{...AI_DEFAULTS,...(state.ai||{})}}
+function aiProviderLabel(a=aiSettings()){return a.provider==="openai"?"OpenAI":"Gemini (Google AI)"}
+function aiModel(a=aiSettings()){return a.provider==="openai"?(a.modelOpenai||AI_DEFAULTS.modelOpenai):(a.modelGemini||AI_DEFAULTS.modelGemini)}
+function splitDataUrl(u){const m=/^data:([^;]+);base64,(.*)$/s.exec(u||"");return m?{mime:m[1],data:m[2]}:null}
+function extractJSON(text){
+ if(!text)throw new Error("The AI returned an empty reply. Try again or enter items manually.");
+ let t=String(text).trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,"").trim();
+ const first=t.indexOf("{"),last=t.lastIndexOf("}");
+ if(first<0||last<=first)throw new Error("Could not read the AI reply as JSON. Try Analyse again or enter items manually.");
+ return JSON.parse(t.slice(first,last+1));}
+function aiErrorMessage(status,detail){
+ const d=detail?` (${detail})`:"";
+ if(status===400)return`Bad request — check the model name in More → AI photo analysis.${d}`;
+ if(status===401||status===403)return`API key rejected — check the key in More → AI photo analysis.${d}`;
+ if(status===404)return`Model not found — check the model name in More → AI photo analysis.${d}`;
+ if(status===429)return`Quota / rate limit reached on your provider account. Wait, or check billing/quota.${d}`;
+ return`AI request failed (HTTP ${status}).${d}`;}
+async function callVision(prompt,dataUrl){
+ const a=aiSettings();
+ if(!a.apiKey)throw new Error("No API key saved yet. Add one in More → AI photo analysis, or enter items manually below.");
+ const img=splitDataUrl(dataUrl);
+ if(!img)throw new Error("That photo could not be read. Try another photo.");
+ const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),60000);
+ try{
+  let res;
+  if(a.provider==="openai"){
+   res=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",signal:ctrl.signal,
+    headers:{"Content-Type":"application/json",Authorization:`Bearer ${a.apiKey}`},
+    body:JSON.stringify({model:aiModel(a),temperature:0.2,response_format:{type:"json_object"},
+     messages:[{role:"user",content:[{type:"text",text:prompt},
+      {type:"image_url",image_url:{url:dataUrl,detail:"auto"}}]}]})});
+  }else{
+   res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(aiModel(a))}:generateContent`,
+    {method:"POST",signal:ctrl.signal,
+     headers:{"Content-Type":"application/json","x-goog-api-key":a.apiKey},
+     body:JSON.stringify({contents:[{parts:[{text:prompt},
+      {inline_data:{mime_type:img.mime,data:img.data}}]}],
+      generationConfig:{temperature:0.2,responseMimeType:"application/json"}})});
+  }
+  const payload=await res.json().catch(()=>null);
+  if(!res.ok)throw new Error(aiErrorMessage(res.status,payload?.error?.message||payload?.error?.status||""));
+  if(a.provider==="openai"){
+   const c=payload?.choices?.[0]?.message?.content;
+   return Array.isArray(c)?c.map(x=>x.text||"").join(""):(c||"");}
+  return(payload?.candidates?.[0]?.content?.parts||[]).map(x=>x.text||"").join("");
+ }catch(e){
+  if(e.name==="AbortError")throw new Error("AI request timed out. Check connection and try again, or enter items manually.");
+  if(e instanceof TypeError)throw new Error("Could not reach the AI provider (network/CORS). Check connection, or enter items manually.");
+  throw e;
+ }finally{clearTimeout(timer)}}
+const numOrNull=v=>{const n=Number(v);return v==null||v===""||isNaN(n)?null:n};
+function normalizeMealAnalysis(raw){
+ const items=(Array.isArray(raw?.items)?raw.items:[]).map(it=>({
+  name:String(it.name||"food").trim()||"food",
+  grams:Math.max(0,round(numOrNull(it.grams)??0)),
+  qty:numOrNull(it.qty),unit:String(it.unit||"g"),
+  kcal:Math.max(0,round(numOrNull(it.kcal)??0)),
+  protein:Math.max(0,Math.round((numOrNull(it.protein)??0)*10)/10)}))
+  .filter(it=>it.kcal>0||it.grams>0);
+ if(!items.length)throw new Error("No food items were recognised in that photo. Try a clearer photo or enter items manually.");
+ return{items,confidence:String(raw.confidence||"medium"),
+  totalKcal:round(numOrNull(raw.totalKcal)??items.reduce((a,i)=>a+i.kcal,0)),
+  totalProtein:Math.round((numOrNull(raw.totalProtein)??items.reduce((a,i)=>a+i.protein,0))*10)/10,
+  kcalRange:Array.isArray(raw.kcalRange)?raw.kcalRange.map(v=>round(numOrNull(v)??0)):null,
+  notes:String(raw.notes||"")};}
+function normalizeEquipAnalysis(raw){
+ let speed=numOrNull(raw?.speedKmh),dist=numOrNull(raw?.distanceKm);
+ if(speed==null&&numOrNull(raw?.speedMph)!=null)speed=numOrNull(raw.speedMph)*1.60934;
+ if(dist==null&&numOrNull(raw?.distanceMiles)!=null)dist=numOrNull(raw.distanceMiles)*1.60934;
+ if(String(raw?.speedUnit||"").toLowerCase().includes("mph")&&speed!=null)speed*=1.60934;
+ if(String(raw?.distanceUnit||"").toLowerCase().includes("mile")&&dist!=null)dist*=1.60934;
+ return{equipment:String(raw?.equipment||"Equipment").trim()||"Equipment",
+  minutes:numOrNull(raw?.minutes),speedKmh:speed==null?null:Math.round(speed*10)/10,
+  incline:numOrNull(raw?.incline),distanceKm:dist==null?null:Math.round(dist*100)/100,
+  resistance:String(raw?.resistance??"").trim(),
+  deviceKcal:numOrNull(raw?.deviceKcal)==null?null:round(numOrNull(raw.deviceKcal)),
+  confidence:String(raw?.confidence||"medium"),
+  unclear:Array.isArray(raw?.unclear)?raw.unclear.map(String):[]};}
+const MEAL_PROMPT=`Analyse this meal photo for a calorie tracker. Identify each food visible.
+Estimate the amount of each item in grams (also give qty/unit as pieces/plate/bowl/cup when natural).
+Give kcal and protein grams for the amount shown. South Indian curries are cooked with oil
+(gingelly/sesame or groundnut oil, tempering) — include that oil in the calories; do not add oil separately.
+Reply with ONLY strict JSON, no markdown, in exactly this shape:
+{"items":[{"name":"chicken curry","grams":200,"qty":200,"unit":"g","kcal":380,"protein":38}],
+"totalKcal":380,"totalProtein":38,"kcalRange":[320,440],"confidence":"medium","notes":"short note"}
+confidence is "high", "medium" or "low". kcalRange is a plausible low-high range for the whole photo.`;
+const EQUIP_PROMPT=`Read this gym equipment screen photo (treadmill, cycling, elliptical, rower, stair climber or similar).
+Extract only values actually shown; use null for anything not shown or unreadable — never guess.
+Convert speed to km/h and distance to km if shown in mph/miles (still also fill speedMph/distanceMiles if those were the shown units).
+Reply with ONLY strict JSON, no markdown, in exactly this shape:
+{"equipment":"Treadmill","minutes":32.3,"speedKmh":6,"speedMph":null,"incline":10,"distanceKm":3.22,"distanceMiles":null,"resistance":"","deviceKcal":285,"confidence":"high","unclear":["resistance"]}
+unclear lists field names that were blurry or not visible. confidence is "high", "medium" or "low".`;
+function readPhotoResized(file,maxPx=1024){return new Promise(res=>{
+ if(!file)return res(null);
+ const url=URL.createObjectURL(file),img=new Image();
+ img.onload=()=>{URL.revokeObjectURL(url);
+  const scale=Math.min(1,maxPx/Math.max(img.width,img.height));
+  const c=document.createElement("canvas");
+  c.width=Math.max(1,round(img.width*scale));c.height=Math.max(1,round(img.height*scale));
+  c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+  res(c.toDataURL("image/jpeg",0.82));};
+ img.onerror=()=>{URL.revokeObjectURL(url);readPhoto({files:[file]}).then(res)};
+ img.src=url;})}
+function endFastForMeal(timeStr){const d=day();
+ endFastForMeal(timeStr);}
+function aiKeyHintHTML(){return aiSettings().apiKey?"":
+ `<p class="muted small">AI needs your own free API key — add it in <button type="button" class="chip-btn" data-goto-more>More → AI photo analysis</button> or enter items manually.</p>`}
 /* rendering shell: movable + collapsible cards per tab */
 let activeTab="today";
 const TABS=[["today","Today",'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>'],
@@ -346,10 +461,9 @@ function strainCards(){const d=day(),s=strain(d),rec=recovery();
    <label>Device kcal <input name="deviceKcal" type="number" min="0" placeholder="screen kcal"></label>
    <label>Speed / incline / level <input name="note" placeholder="6 km/h · 10%"></label></div>
    <p class="muted small" id="gym-preview">Burn preview: —</p>
-   <label class="file-label">📷 Equipment screen photo (kept; analysis placeholder — type screen values above)
-    <input name="photo" type="file" accept="image/*"></label>
    <div class="flex"><button class="primary" type="submit">Log gym</button>
    <button class="ghost" type="button" id="repeat-gym">Repeat last session</button></div></form>
+  ${equipPhotoHTML()}
   <ul class="list">${d.gym.map(g=>`<li>${g.photo?`<img class="thumb" src="${g.photo}" alt="">`:""}
    <span>${esc(g.exercise)}${g.minutes?` · ${g.minutes} min`:""}${g.sets?` · ${g.sets}×${g.reps}`:""}${g.kg?` · ${g.kg}kg`:""}${g.note?`<br><span class="muted small">${esc(g.note)}</span>`:""}</span>
    <span>${fmtInt(g.kcal)} kcal <button class="act" data-edit-gym="${g.id}" title="Edit">✎</button>
@@ -362,10 +476,35 @@ function strainCards(){const d=day(),s=strain(d),rec=recovery();
  return[{id:"strain-hero",title:"Strain",summary:fmt1(s)+" / 21",body:hero,cls:"hero"},
  {id:"gym",title:"Gym",summary:gymKcal(d)?fmtInt(gymKcal(d))+" kcal":"",body:gym},
  {id:"coach",title:"Coach",summary:bandWord(rec.band),body:coach}];}
+
+function equipPhotoHTML(){const e=equipDraft;
+ let h=`<div class="ai-panel"><div class="meal-head"><span>📷 Equipment photo · AI</span>
+  <span class="pill">${aiSettings().apiKey?esc(aiProviderLabel()):"no key"}</span></div>
+  ${aiKeyHintHTML()}
+  <label class="file-label">Upload / take equipment screen photo
+   <input id="equip-photo-input" type="file" accept="image/*"></label>`;
+ if(e?.photo)h+=`<div class="flex" style="margin-top:10px"><img class="thumb-large" src="${e.photo}" alt="Equipment photo">
+  <button class="primary" type="button" id="equip-analyse" ${e.status==="loading"?"disabled":""}>${e.status==="loading"?"Analysing…":"Analyse"}</button>
+  <button class="ghost" type="button" id="equip-discard">Discard</button></div>`;
+ if(e?.error)h+=`<div class="error-box">${esc(e.error)}<br><span class="muted small">Fallback: type the screen values in the gym form above.</span></div>`;
+ if(e?.status==="review"&&e.result){const r=e.result;
+  h+=`<form id="equip-review" class="form" style="margin-top:10px">
+   <p class="muted small">Check the values — edit anything blurry before adding. Confidence: ${esc(r.confidence)}${r.unclear.length?` · unclear: ${esc(r.unclear.join(", "))}`:""}</p>
+   <label>Equipment <input name="equipment" value="${esc(r.equipment)}" required></label>
+   <div class="row"><label>Minutes <input name="minutes" type="number" min="0" step="0.1" value="${r.minutes??""}"></label>
+   <label>Speed km/h <input name="speedKmh" type="number" min="0" step="0.1" value="${r.speedKmh??""}"></label>
+   <label>Incline % <input name="incline" type="number" min="0" step="0.5" value="${r.incline??""}"></label></div>
+   <div class="row"><label>Distance km <input name="distanceKm" type="number" min="0" step="0.01" value="${r.distanceKm??""}"></label>
+   <label>Resistance / level <input name="resistance" value="${esc(r.resistance)}"></label>
+   <label>Device kcal <input name="deviceKcal" type="number" min="0" value="${r.deviceKcal??""}"></label></div>
+   <div class="flex"><button class="primary" type="submit">Add to gym</button>
+   <button class="ghost" type="button" id="equip-discard2">Discard</button></div></form>`;}
+ return h+"</div>"}
 function gymPreviewKcal(fd){const ex=fd.get("exercise"),mins=Number(fd.get("minutes"))||(Number(fd.get("hours"))*60)||
  ((Number(fd.get("sets"))&&Number(fd.get("reps")))?Number(fd.get("sets"))*Number(fd.get("reps"))*.12:20);
  return Number(fd.get("deviceKcal"))||round((EXERCISES[ex]||5)*3.5*latestWeight()/200*mins)}
 /* FOOD */
+let offFood=null; // Open Food Facts pick {name,kcal100,protein100}
 let foodDraft={meal:"lunch",name:"chicken curry",qty:150,unit:"g",sharing:false,people:2,sharePct:50,suggestIdx:0,suggestPortion:1,suggestMeal:"snack"};
 function enoughInfo(){const d=day(),pb=burn(d);
  const goal=round(clamp(state.targets.kcal+Math.max(0,pb-1900)*.5,1400,2100));
@@ -409,6 +548,9 @@ function foodCards(){const d=day(),info=enoughInfo();
    <div class="row"><label>Time <input name="time" type="time" value="${state.targets[foodDraft.meal]}"></label>
    <label>Search food <input name="search" id="food-search" placeholder="chicken, dosa, rice…"></label></div>
    <div class="chips" id="food-results"></div>
+   <div class="flex"><button type="button" class="ghost" id="off-search">Search Open Food Facts (no key)</button>
+   <span class="muted small">Packaged foods: kcal/protein per 100g, source labelled.</span></div>
+   <div id="off-results" class="muted small"></div>
    <label>Food <input name="name" id="food-name" value="${esc(foodDraft.name)}" required></label>
    <div class="row"><label>Qty <input name="qty" id="food-qty" type="number" min="0.25" step="0.25" value="${foodDraft.qty}"></label>
    <label>Unit <select name="unit" id="food-unit">${[["g","grams"],["piece","pieces"],["plate","plate"],["bowl","bowl"],["cup","cup"]]
@@ -417,14 +559,13 @@ function foodCards(){const d=day(),info=enoughInfo();
    <p class="muted small" id="food-preview">${preview}</p>
    <div class="row"><label>Manual kcal (unknown food) <input name="manualKcal" type="number" min="0" placeholder="optional"></label>
    <label>Manual protein g <input name="manualProtein" type="number" min="0" step="0.1" placeholder="optional"></label></div>
-   <p class="muted small">~${Object.keys(FOODS).length} preset South Indian foods, curry oil built in. Unknown food: enter manual kcal (no live lookup in standalone).</p>
+   <p class="muted small">~${Object.keys(FOODS).length} preset South Indian foods, curry oil built in. Unknown food: try Open Food Facts above, or enter manual kcal.</p>
    <div class="segmented" id="share-seg"><button type="button" data-sharing="0" class="${!foodDraft.sharing?"active":""}">Not sharing</button>
    <button type="button" data-sharing="1" class="${foodDraft.sharing?"active":""}">Sharing</button></div>
    ${foodDraft.sharing?`<div class="flex"><span>People</span><span class="stepper"><button type="button" data-people="-">−</button><strong>${foodDraft.people}</strong><button type="button" data-people="+">+</button></span>
    <label style="flex:1">My share ${foodDraft.sharePct}% <input type="range" id="share-pct" min="10" max="90" step="5" value="${foodDraft.sharePct}"></label></div>`:""}
-   <label class="file-label">📷 Meal photo (kept; analysis placeholder — review items manually below)
-    <input name="photo" type="file" accept="image/*"></label>
    <button class="primary" type="submit">Log food</button></form>
+  ${mealPhotoHTML()}
   ${d.mealPhotos.length?`<div class="flex" style="margin-top:10px">${d.mealPhotos.map(p=>`<img class="thumb" src="${p.photo}" alt="${esc(p.meal)} photo" title="${esc(p.meal)} · ${p.people} people · ${p.sharePct}%">`).join("")}</div>`:""}
   <div id="food-list">${mealListHTML(d)}</div>`;
  const pct=clamp(d.waterMl/state.targets.waterMl*100,0,100);
@@ -441,6 +582,42 @@ function foodCards(){const d=day(),info=enoughInfo();
  {id:"fasting-detail",title:"Fasting",summary:fastSummary(),body:fastingHTML(true),cls:"fasting-hero"},
  {id:"food-log",title:"Food",summary:`${fmtInt(eaten(d))} kcal · ${fmtInt(proteinEaten(d))}g`,body:food},
  {id:"water",title:"Water",summary:fmtL(d.waterMl),body:water}];}
+
+function mealPhotoTotals(){const items=mealPhotoDraft?.items||[];
+ const wholeK=items.reduce((a,i)=>a+(Number(i.kcal)||0),0);
+ const wholeP=items.reduce((a,i)=>a+(Number(i.protein)||0),0);
+ const share=foodDraft.sharing?foodDraft.sharePct/100:1;
+ return{wholeK:round(wholeK),wholeP:Math.round(wholeP*10)/10,
+  yourK:round(wholeK*share),yourP:Math.round(wholeP*share*10)/10}}
+function mealPhotoHTML(){const m=mealPhotoDraft;
+ let h=`<div class="ai-panel"><div class="meal-head"><span>📷 Meal photo · AI</span>
+  <span class="pill">${aiSettings().apiKey?esc(aiProviderLabel()):"no key"}</span></div>
+  ${aiKeyHintHTML()}
+  <div class="row"><label class="file-label">Upload / take meal photo
+   <input id="meal-photo-input" type="file" accept="image/*"></label>
+  <label>Meal time <input id="meal-photo-time" type="time" value="${m?.time||state.targets[foodDraft.meal]}"></label></div>
+  <p class="muted small">Logs to <strong>${foodDraft.meal}</strong>${foodDraft.sharing?` · your share ${foodDraft.sharePct}% of ${foodDraft.people} people`:" · not sharing"} (change above).</p>
+  <div class="flex"><a class="link-btn" href="https://lens.google.com/upload" target="_blank" rel="noopener noreferrer">Open Google Lens</a>
+  <span class="muted small">No key? Identify the dish in Lens, then type/select it in the food form above.</span></div>`;
+ if(m?.photo)h+=`<div class="flex" style="margin-top:10px"><img class="thumb-large" src="${m.photo}" alt="Meal photo">
+  <button class="primary" type="button" id="meal-analyse" ${m.status==="loading"?"disabled":""}>${m.status==="loading"?"Analysing…":"Analyse"}</button>
+  <button class="ghost" type="button" id="meal-discard">Discard</button></div>`;
+ if(m?.error)h+=`<div class="error-box">${esc(m.error)}<br><span class="muted small">Fallback: log the items manually in the form above.</span></div>`;
+ if(m?.status==="review"){const t=mealPhotoTotals();
+  h+=`<div style="margin-top:10px"><p class="muted small">Check items — edit, delete or add missed food. Confidence: ${esc(m.confidence||"medium")}${m.kcalRange?` · whole photo ≈${fmtInt(m.kcalRange[0])}–${fmtInt(m.kcalRange[1])} kcal`:""}${m.notes?` · ${esc(m.notes)}`:""}</p>
+  ${m.items.map((it,i)=>`<div class="review-item" data-review="${i}">
+   <input data-rf="name" value="${esc(it.name)}" aria-label="Food name">
+   <input data-rf="grams" type="number" min="0" value="${it.grams}" aria-label="Grams" title="grams">
+   <input data-rf="kcal" type="number" min="0" value="${it.kcal}" aria-label="kcal" title="kcal">
+   <input data-rf="protein" type="number" min="0" step="0.1" value="${it.protein}" aria-label="Protein g" title="protein g">
+   <button class="act" type="button" data-del-review="${i}" aria-label="Delete item">✕</button></div>`).join("")}
+  <p class="muted small">columns: food · grams · kcal · protein g${m.items.some(i=>i.qty&&i.unit!=="g")?` · AI also saw: ${m.items.filter(i=>i.qty&&i.unit!=="g").map(i=>`${esc(i.name)} ${i.qty} ${esc(i.unit)}`).join(", ")}`:""}</p>
+  <p id="meal-photo-totals"><strong>Whole photo ${fmtInt(t.wholeK)} kcal · ${fmt1(t.wholeP)}g protein</strong>
+   ${foodDraft.sharing?`<br>Your ${foodDraft.sharePct}% share: <strong>${fmtInt(t.yourK)} kcal · ${fmt1(t.yourP)}g</strong>`:""}</p>
+  <div class="flex"><button class="primary" type="button" id="meal-photo-save">Save to ${foodDraft.meal}</button>
+  <button class="ghost" type="button" id="meal-add-missed">+ Add missed</button>
+  <button class="ghost" type="button" id="meal-discard2">Discard</button></div></div>`;}
+ return h+"</div>"}
 function mealListHTML(d){return["lunch","snack","dinner"].map(meal=>{
  const items=d.meals.filter(m=>m.meal===meal);if(!items.length)return"";
  return`<div class="meal-head"><span>${meal[0].toUpperCase()+meal.slice(1)} ${items[0].time||""}</span>
@@ -453,12 +630,13 @@ function mealListHTML(d){return["lunch","snack","dinner"].map(meal=>{
  ||"<p class='muted'>Nothing logged yet today.</p>"}
 function foodCalc(name,qty,unit){const preset=FOODS[name.trim().toLowerCase()];
  const grams=unit==="g"?qty:qty*(preset?.unitG?.[unit]||{piece:60,plate:300,bowl:200,cup:180}[unit]||100);
- const per=preset||{kcal:150,protein:8};
+ const off=!preset&&offFood&&name.trim().toLowerCase()===offFood.name.toLowerCase()?offFood:null;
+ const per=preset||(off?{kcal:off.kcal100,protein:off.protein100}:{kcal:150,protein:8});
  let kcal=per.kcal*grams/100,protein=per.protein*grams/100;
  if(foodDraft.sharing){kcal*=foodDraft.sharePct/100;protein*=foodDraft.sharePct/100}
- return{grams:round(grams),kcal:round(kcal),protein:Math.round(protein*10)/10,known:!!preset}}
+ return{grams:round(grams),kcal:round(kcal),protein:Math.round(protein*10)/10,known:!!preset||!!off,source:preset?"built-in South Indian preset (oil included)":off?"Open Food Facts":"rough estimate"}}
 function foodPreview(){const c=foodCalc(foodDraft.name,foodDraft.qty,foodDraft.unit);
- return`Preview: ${c.grams}g · ${fmtInt(c.kcal)} kcal · ${fmt1(c.protein)}g protein${foodDraft.sharing?` (your ${foodDraft.sharePct}% share)`:""}${c.known?"":" · unknown food — rough estimate, manual kcal better"}`}
+ return`Preview: ${c.grams}g · ${fmtInt(c.kcal)} kcal · ${fmt1(c.protein)}g protein${foodDraft.sharing?` (your ${foodDraft.sharePct}% share)`:""} · source: ${c.source}${c.known?"":" — manual kcal better"}`}
 function addMeal({meal,name,qty,unit,time,photo,manualKcal,manualProtein,gramsOverride}){
  const c=foodCalc(name,qty,unit),d=day(),now=new Date();
  const timeStr=time||`${String(now.getHours()).padStart(2,"0")}:${String(now.getMinutes()).padStart(2,"0")}`;
@@ -492,6 +670,32 @@ function historyCards(){const key=state.historyDate||todayKey(),d=day(key),rec=r
  {id:"history-summary",title:fmtDate(key),summary:rec.pct==null?"":"Recovery "+rec.pct+"%",body:summary},
  {id:"history-detail",title:"Detail",summary:`${fmtInt(eaten(d))} kcal`,body:detail}];}
 /* MORE */
+
+function aiCardHTML(){if(!aiDraft)aiDraft={...aiSettings()};const a=aiDraft;
+ const model=a.provider==="openai"?a.modelOpenai:a.modelGemini;
+ return`<form id="ai-form" class="form">
+  <div class="segmented" id="ai-provider-seg">
+   <button type="button" data-ai-provider="gemini" class="${a.provider==="gemini"?"active":""}">Gemini (Google AI)</button>
+   <button type="button" data-ai-provider="openai" class="${a.provider==="openai"?"active":""}">OpenAI</button></div>
+  <label>API key <input name="apiKey" type="password" autocomplete="off" spellcheck="false"
+   value="${esc(a.apiKey)}" placeholder="${a.provider==="openai"?"sk-…":"AIza…"}"></label>
+  <label>Model <input name="model" value="${esc(model)}" spellcheck="false"></label>
+  <div class="flex"><button class="primary" type="submit">Save key</button>
+  <button class="ghost" type="button" id="ai-clear">Clear</button>
+  <span class="pill">${aiSettings().apiKey?"key saved on this device":"no key saved"}</span></div>
+  ${aiNotice?`<p class="muted small">${esc(aiNotice)}</p>`:""}
+  <p class="muted small">Key is stored <strong>only in this browser's localStorage</strong> on your device —
+  never in the GitHub repo, never sent anywhere except to ${a.provider==="openai"?"OpenAI":"Google"} when you tap Analyse on a photo.
+  Don't commit it or share screenshots of it.</p>
+  <p class="muted small"><strong>Google option (default, free):</strong> 1) Open Google AI Studio and create a free Gemini key.
+  2) Paste it above. 3) Tap <strong>Save key</strong> — then Analyse any meal/equipment photo.</p>
+  <p class="muted small"><strong>Why not a Muse key?</strong> There is no Muse API key that can be put in public GitHub
+  code — anyone could copy and abuse it. Muse photo analysis works only inside the Muse app.
+  Google Search/Lens also has no free programmatic calorie API, so this site uses Google's Gemini AI
+  (your free key) plus an Open Google Lens button by the meal photo.</p>
+  <p class="muted small">Get a key: Gemini (free tier) — <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/app/apikey</a><br>
+  OpenAI — <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">platform.openai.com/api-keys</a></p>
+ </form>`}
 function moreCards(){const t=state.targets;
  const appearance=`<div class="segmented" id="theme-seg">${["auto","light","dark"].map(x=>
   `<button data-theme-choice="${x}" class="${state.theme===x?"active":""}">${x[0].toUpperCase()+x.slice(1)}</button>`).join("")}</div>`;
@@ -511,11 +715,12 @@ function moreCards(){const t=state.targets;
   <label>Fasting h <input name="fastingH" type="number" min="8" max="36" value="${t.fastingH}"></label></div>
   <div class="flex"><button class="primary" type="submit">Save targets</button>
   <button class="ghost" type="button" id="targets-reset">Reset</button></div></form>`;
- const data=`<p class="muted small">Demo seed labelled; entries persist in localStorage (${STORE_KEY}). No personal data in this repo.</p>
+ const data=`<p class="muted small">Demo seed labelled; entries + AI key persist in localStorage (${STORE_KEY}) on this device only. No personal data in this repo.</p>
   <div class="flex"><button class="ghost" id="reset-layout">Reset layout</button>
   <button class="ghost danger" id="reset-demo">Reset demo data</button></div>`;
  const ci=state.cycle.enabled?cycleInfo(todayKey()):null;
  return[{id:"appearance",title:"Appearance",summary:state.theme,body:appearance},
+ {id:"ai-photo",title:"AI photo analysis",summary:aiSettings().apiKey?aiProviderLabel()+" · key saved":"no key",body:aiCardHTML()},
  {id:"targets",title:"Targets",summary:`${fmtInt(t.kcal)} kcal · ${t.protein}g`,body:targets},
  {id:"cycle",title:"Cycle",summary:state.cycle.enabled?(ci?`Day ${ci.cycleDay} · ${ci.phase}`:"on"):"off",body:cycleHTML()},
  {id:"data",title:"Data",summary:"local only",body:data}];}
@@ -654,8 +859,8 @@ function bind(){
  if(gymForm){const preview=()=>{$("#gym-preview").textContent=
    `Burn preview: ~${fmtInt(gymPreviewKcal(new FormData(gymForm)))} kcal (MET estimate, device kcal overrides)`};
   gymForm.addEventListener("input",preview);preview();
-  gymForm.addEventListener("submit",async e=>{e.preventDefault();const fd=new FormData(gymForm);
-   const photo=await readPhoto(gymForm.elements.photo);
+  gymForm.addEventListener("submit",e=>{e.preventDefault();const fd=new FormData(gymForm);
+   const photo=null;
    const minutes=Number(fd.get("minutes"))||(Number(fd.get("hours"))?round(Number(fd.get("hours"))*60):null);
    day().gym.push({id:uid("g"),exercise:fd.get("exercise"),minutes,
     sets:Number(fd.get("sets"))||null,reps:Number(fd.get("reps"))||null,
@@ -695,6 +900,27 @@ function bind(){
     .map(f=>`<button type="button" class="chip-btn" data-food-pick="${esc(f)}">${f}</button>`).join("");
    $$("[data-food-pick]").forEach(b=>b.onclick=()=>{foodDraft.name=b.dataset.foodPick;renderAll()})};
   search.addEventListener("input",()=>showResults(search.value));showResults("");}
+ $("#off-search")?.addEventListener("click",async()=>{
+  const q=($("#food-search")?.value||$("#food-name")?.value||"").trim(),box=$("#off-results");
+  if(!q){box.textContent="Type a packaged food name in Search first.";return}
+  box.textContent="Searching Open Food Facts…";
+  try{
+   const url="https://world.openfoodfacts.org/cgi/search.pl?search_terms="+encodeURIComponent(q)
+    +"&search_simple=1&action=process&json=1&page_size=8&fields=product_name,brands,nutriments";
+   const res=await fetch(url);if(!res.ok)throw new Error("HTTP "+res.status);
+   const data=await res.json();
+   const hits=(data.products||[]).map(pr=>({name:(pr.product_name||"").trim(),
+     brand:(pr.brands||"").split(",")[0].trim(),
+     kcal100:numOrNull(pr.nutriments?.["energy-kcal_100g"]),
+     protein100:numOrNull(pr.nutriments?.proteins_100g)}))
+    .filter(h=>h.name&&h.kcal100!=null).slice(0,6);
+   if(!hits.length){box.textContent="No Open Food Facts match with calories. Try the built-in presets or manual kcal.";return}
+   box.innerHTML=hits.map((h,i)=>`<button type="button" class="chip-btn" data-off-pick="${i}">
+     ${esc(h.name)}${h.brand?" · "+esc(h.brand):""} — ${round(h.kcal100)} kcal · ${fmt1(h.protein100||0)}g /100g</button>`).join(" ");
+   $$("[data-off-pick]").forEach(b=>b.onclick=()=>{const h=hits[Number(b.dataset.offPick)];
+    offFood={name:h.name,kcal100:h.kcal100,protein100:h.protein100||0};
+    foodDraft.name=h.name;foodDraft.qty=100;foodDraft.unit="g";renderAll()});
+  }catch(err){box.textContent="Open Food Facts search failed (network/CORS). Use built-in presets or manual kcal."}});
  const syncFoodDraft=()=>{foodDraft.name=$("#food-name").value;foodDraft.qty=Number($("#food-qty").value)||1;
   foodDraft.unit=$("#food-unit").value;$("#food-preview").textContent=foodPreview();
   const slider=$("#food-slider");slider.max=foodDraft.unit==="g"?500:4;slider.value=foodDraft.qty};
@@ -706,8 +932,8 @@ function bind(){
   foodDraft.sharePct=round(100/foodDraft.people);renderAll()});
  $("#share-pct")?.addEventListener("input",e=>{foodDraft.sharePct=Number(e.target.value);syncFoodDraft();
   e.target.closest("label").firstChild.textContent=`My share ${foodDraft.sharePct}% `});
- $("#food-form")?.addEventListener("submit",async e=>{e.preventDefault();syncFoodDraft();
-  const fd=new FormData(e.target),photo=await readPhoto(e.target.elements.photo);
+ $("#food-form")?.addEventListener("submit",e=>{e.preventDefault();syncFoodDraft();
+  const fd=new FormData(e.target),photo=null;
   addMeal({meal:foodDraft.meal,name:foodDraft.name,qty:foodDraft.qty,unit:foodDraft.unit,
    time:fd.get("time")||null,photo,manualKcal:Number(fd.get("manualKcal"))||null,
    manualProtein:fd.get("manualProtein")===""?null:Number(fd.get("manualProtein"))})});
@@ -718,6 +944,93 @@ function bind(){
   const qty=prompt(`Qty (${m.unit})`,m.qty);if(qty===null||!(Number(qty)>0))return;
   const ratio=Number(qty)/m.qty;m.qty=Number(qty);m.grams=round(m.grams*ratio);
   m.kcal=round(m.kcal*ratio);m.protein=Math.round(m.protein*ratio*10)/10;save();renderAll()});
+
+ /* AI photo analysis */
+ $$("[data-goto-more]").forEach(b=>b.onclick=()=>switchTab("more"));
+ const mealInput=$("#meal-photo-input");
+ if(mealInput)mealInput.onchange=async()=>{const photo=await readPhotoResized(mealInput.files?.[0]);
+  if(photo)mealPhotoDraft={photo,status:"idle",error:"",items:[],time:$("#meal-photo-time")?.value||state.targets[foodDraft.meal]};
+  renderAll()};
+ $("#meal-photo-time")?.addEventListener("change",e=>{if(mealPhotoDraft)mealPhotoDraft.time=e.target.value});
+ $("#meal-analyse")?.addEventListener("click",async()=>{if(!mealPhotoDraft?.photo)return;
+  mealPhotoDraft.status="loading";mealPhotoDraft.error="";renderAll();
+  try{const text=await callVision(MEAL_PROMPT,mealPhotoDraft.photo);
+   const r=normalizeMealAnalysis(extractJSON(text));
+   Object.assign(mealPhotoDraft,{status:"review",items:r.items,confidence:r.confidence,
+    kcalRange:r.kcalRange,notes:r.notes,error:""});
+  }catch(err){mealPhotoDraft.status="error";mealPhotoDraft.error=err.message}
+  renderAll()});
+ const discardMeal=()=>{mealPhotoDraft=null;renderAll()};
+ $("#meal-discard")?.addEventListener("click",discardMeal);
+ $("#meal-discard2")?.addEventListener("click",discardMeal);
+ $$("[data-review]").forEach(row=>{const i=Number(row.dataset.review);
+  row.querySelectorAll("[data-rf]").forEach(inp=>inp.addEventListener("input",()=>{
+   const f=inp.dataset.rf;
+   mealPhotoDraft.items[i][f]=f==="name"?inp.value:(Number(inp.value)||0);
+   const t=mealPhotoTotals(),el=$("#meal-photo-totals");
+   if(el)el.innerHTML=`<strong>Whole photo ${fmtInt(t.wholeK)} kcal · ${fmt1(t.wholeP)}g protein</strong>`+
+    (foodDraft.sharing?`<br>Your ${foodDraft.sharePct}% share: <strong>${fmtInt(t.yourK)} kcal · ${fmt1(t.yourP)}g</strong>`:"");}))});
+ $$("[data-del-review]").forEach(b=>b.onclick=()=>{mealPhotoDraft.items.splice(Number(b.dataset.delReview),1);renderAll()});
+ $("#meal-add-missed")?.addEventListener("click",()=>{
+  mealPhotoDraft.items.push({name:"",grams:100,qty:null,unit:"g",kcal:0,protein:0});renderAll()});
+ $("#meal-photo-save")?.addEventListener("click",()=>{if(!mealPhotoDraft?.items?.length)return;
+  const d=day(),share=foodDraft.sharing?foodDraft.sharePct/100:1;
+  const timeStr=mealPhotoDraft.time||$("#meal-photo-time")?.value||state.targets[foodDraft.meal];
+  for(const it of mealPhotoDraft.items){if(!it.name.trim())continue;
+   d.meals.push({id:uid("m"),meal:foodDraft.meal,name:it.name.trim().toLowerCase(),
+    qty:it.grams,unit:"g",grams:it.grams,kcal:round(it.kcal*share),
+    protein:Math.round(it.protein*share*10)/10,time:timeStr,photo:mealPhotoDraft.photo});}
+  d.mealPhotos.push({id:uid("p"),meal:foodDraft.meal,photo:mealPhotoDraft.photo,
+   people:foodDraft.sharing?foodDraft.people:1,sharePct:foodDraft.sharing?foodDraft.sharePct:100});
+  endFastForMeal(timeStr);mealPhotoDraft=null;save();renderAll()});
+ const equipInput=$("#equip-photo-input");
+ if(equipInput)equipInput.onchange=async()=>{const photo=await readPhotoResized(equipInput.files?.[0]);
+  if(photo)equipDraft={photo,status:"idle",error:"",result:null};renderAll()};
+ $("#equip-analyse")?.addEventListener("click",async()=>{if(!equipDraft?.photo)return;
+  equipDraft.status="loading";equipDraft.error="";renderAll();
+  try{const text=await callVision(EQUIP_PROMPT,equipDraft.photo);
+   equipDraft.result=normalizeEquipAnalysis(extractJSON(text));
+   equipDraft.status="review";equipDraft.error="";
+  }catch(err){equipDraft.status="error";equipDraft.error=err.message}
+  renderAll()});
+ const discardEquip=()=>{equipDraft=null;renderAll()};
+ $("#equip-discard")?.addEventListener("click",discardEquip);
+ $("#equip-discard2")?.addEventListener("click",discardEquip);
+ $("#equip-review")?.addEventListener("submit",e=>{e.preventDefault();const fd=new FormData(e.target);
+  const name=String(fd.get("equipment")||"Equipment").trim();
+  const minutes=numOrNull(fd.get("minutes")),deviceKcal=numOrNull(fd.get("deviceKcal"));
+  const parts=[];
+  if(fd.get("speedKmh"))parts.push(`${fd.get("speedKmh")} km/h`);
+  if(fd.get("incline"))parts.push(`incline ${fd.get("incline")}%`);
+  if(fd.get("distanceKm"))parts.push(`${fd.get("distanceKm")} km`);
+  if(fd.get("resistance"))parts.push(`level ${fd.get("resistance")}`);
+  const lower=name.toLowerCase();
+  const metKey=Object.keys(EXERCISES).find(k=>lower.includes(k.split(" ")[0].toLowerCase()))
+   ||(lower.includes("treadmill")?"Treadmill walk":lower.includes("cycl")||lower.includes("bike")?"Cycling"
+   :lower.includes("elliptical")?"Elliptical":lower.includes("row")?"Rowing"
+   :lower.includes("stair")?"Stair climber":"Walking (10k steps)");
+  const kcal=deviceKcal!=null?round(deviceKcal)
+   :round((EXERCISES[metKey]||5)*3.5*latestWeight()/200*(minutes||20));
+  day().gym.push({id:uid("g"),exercise:name,minutes:minutes==null?null:round(minutes),
+   sets:null,reps:null,kg:null,deviceKcal:deviceKcal==null?null:round(deviceKcal),
+   kcal,note:parts.join(" · "),photo:equipDraft.photo});
+  equipDraft=null;save();renderAll()});
+ /* AI settings (More) */
+ const aiForm=$("#ai-form");
+ if(aiForm){const syncAiDraft=()=>{if(!aiDraft)aiDraft={...aiSettings()};
+   aiDraft.apiKey=aiForm.elements.apiKey.value;
+   if(aiDraft.provider==="openai")aiDraft.modelOpenai=aiForm.elements.model.value.trim()||AI_DEFAULTS.modelOpenai;
+   else aiDraft.modelGemini=aiForm.elements.model.value.trim()||AI_DEFAULTS.modelGemini;};
+  aiForm.addEventListener("input",syncAiDraft);
+  $$("[data-ai-provider]").forEach(b=>b.onclick=()=>{syncAiDraft();
+   aiDraft.provider=b.dataset.aiProvider;aiNotice="";renderAll()});
+  aiForm.addEventListener("submit",e=>{e.preventDefault();syncAiDraft();
+   state.ai={provider:aiDraft.provider,apiKey:aiDraft.apiKey.trim(),
+    modelGemini:aiDraft.modelGemini,modelOpenai:aiDraft.modelOpenai};
+   aiNotice=state.ai.apiKey?`Saved. ${aiProviderLabel(state.ai)} · ${aiModel()} — now Analyse a meal/equipment photo.`:"Saved with no key — AI analysis is off.";
+   save();renderAll()});
+  $("#ai-clear")?.addEventListener("click",()=>{syncAiDraft();aiDraft.apiKey="";
+   state.ai={...aiSettings(),apiKey:""};aiNotice="Key cleared from this device.";save();renderAll()});}
  /* water */
  $$("[data-water-add]").forEach(b=>b.onclick=()=>{day().waterMl=Math.max(0,day().waterMl+Number(b.dataset.waterAdd));save();renderAll()});
  $$("[data-tick]").forEach(c=>c.onchange=()=>{day().waterTicks[c.dataset.tick]=c.checked;save()});
@@ -782,4 +1095,5 @@ document.addEventListener("DOMContentLoaded",()=>{
  $("#sheet-close").onclick=()=>$("#sheet-backdrop").hidden=true;
  $("#sheet-backdrop").addEventListener("click",e=>{if(e.target.id==="sheet-backdrop")e.currentTarget.hidden=true});
  renderAll();
- setInterval(()=>{if(activeTab==="today"||activeTab==="food")renderAll()},60000);});
+ setInterval(()=>{const typing=/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName||"");
+  if(!typing&&(activeTab==="today"||activeTab==="food"))renderAll()},60000);});

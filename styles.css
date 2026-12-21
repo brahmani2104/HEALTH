@@ -109,3 +109,15 @@ button.chip-btn.active{border-color:var(--accent);color:var(--accent);font-weigh
 html[data-theme="light"] .tab-bar button.active{background:#111613;color:#fff}
 input[type=range]{accent-color:var(--accent);width:100%}
 @media(min-width:640px){.dial svg{width:118px;height:118px}.dial .value{margin-top:-79px;font-size:1.75rem}.dial .label{margin-top:36px}}
+
+/* AI photo analysis */
+.ai-panel{border:1px dashed var(--border);border-radius:18px;padding:12px;margin-top:14px}
+.thumb-large{width:110px;height:110px;object-fit:cover;border-radius:16px}
+.error-box{background:color-mix(in srgb,var(--red) 14%,transparent);border:1px solid var(--red);border-radius:14px;padding:10px 12px;margin-top:10px;font-size:.9rem}
+.review-item{display:grid;grid-template-columns:1fr 72px 72px 76px 30px;gap:6px;margin:6px 0;align-items:center}
+.review-item input{background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:8px;font-size:.95rem;width:100%}
+.review-item .act{background:none;border:none;color:var(--muted);cursor:pointer;font-size:1rem}
+a.link-btn{display:inline-block;background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:10px 14px;font-weight:650;text-decoration:none}
+.card a{color:var(--accent)}
+button:disabled{opacity:.55;cursor:wait}
+@media(max-width:520px){.review-item{grid-template-columns:1fr 58px 58px 62px 26px}}
