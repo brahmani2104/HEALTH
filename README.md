@@ -10,6 +10,21 @@ cycle calendar, light/dark themes, movable collapsible cards.
 > personal data**: the seed data is invented and labelled **"demo data"** in
 > the UI. Everything you log stays in your own browser.
 
+## Preview (demo data)
+
+| Website — Today | Website — Food |
+|---|---|
+| ![Health website Today tab: Recovery, Strain and Sleep dials, fasting timer, steps and deficit](docs/images/website-today.svg) | ![Health website Food tab: Enough? card and fasting stage with fuel mix](docs/images/website-food.svg) |
+| *Today: Recovery / Strain / Sleep dials, fasting timer* | *Food: "Enough?" verdict + fasting* |
+
+![iPhone Home Screen widget, small and medium: Recovery %, kcal left, steps, deficit](docs/images/widget.svg)
+
+*Home-screen widget (small + medium) — Recovery %, kcal left, steps and deficit at a glance. In Muse, add it via the Space widget; tap to open Health.*
+
+![Health in dark and light mode side by side](docs/images/light-dark.svg)
+
+*Dark and light mode — sun/moon toggle on Today, or Auto/Light/Dark in More.*
+
 ---
 
 ## 1. Run it as a website
