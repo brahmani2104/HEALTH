@@ -81,6 +81,16 @@ const clamp=(v,a,b)=>Math.min(b,Math.max(a,v)),round=v=>Math.round(v);
 const fmtInt=v=>v==null||isNaN(v)?"—":round(v).toLocaleString("en-IN");
 const fmtKcal=v=>v==null?"—":fmtInt(v)+" kcal";
 const fmt1=v=>v==null?"—":Number(v).toFixed(1);
+const fmtKg=v=>v==null?"—":Number(v).toFixed(2).replace(/\.?0+$/,"");
+const fmtHM=h=>h==null?"—":`${Math.floor(h)}h ${String(Math.round((h%1)*60)%60).padStart(2,"0")}m`;
+function agoText(iso){if(!iso)return"not yet";const m=Math.max(0,Math.round((Date.now()-new Date(iso))/60000));
+ return m<1?"just now":m<60?m+" min ago":m<1440?Math.floor(m/60)+"h "+(m%60)+"m ago":Math.floor(m/1440)+"d ago"}
+function syncLineHTML(){const iso=state.lastSavedAt,stale=iso&&(Date.now()-new Date(iso)>3*3600e3);
+ const sleep=day().sleep;
+ return`<p class="sync-line ${stale?"stale":""}" title="${iso?new Date(iso).toLocaleString():""}">Saved on this phone ${agoText(iso)}${sleep?` · Sleep ${esc(sleep.source||"manual")} ${fmtTime(sleep.bed)} → ${fmtTime(sleep.wake)}`:""}${stale?" · tap ↻ Sync":""}</p>`}
+const RANGES=[["1M",30],["3M",90],["6M",180],["1Y",365],["All",Infinity]];
+function rangeChips(kind,cur){return`<div class="chips">${RANGES.map(([l])=>`<button type="button" class="chip-btn ${cur===l?"active":""}" data-range-${kind}="${l}">${l}</button>`).join("")}</div>`}
+function inRange(key,range){const n=RANGES.find(r=>r[0]===range)?.[1]??Infinity;return n===Infinity||key>=addDays(todayKey(),-(n-1))}
 const fmtL=ml=>ml==null?"—":(ml/1000).toFixed(1)+"L";
 function toKey(d){const x=new Date(d);return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,"0")}-${String(x.getDate()).padStart(2,"0")}`}
 const todayKey=()=>toKey(new Date());
@@ -116,7 +126,7 @@ function demoState(){
 let state=load();
 function load(){try{const r=localStorage.getItem(STORE_KEY);if(r){const s=JSON.parse(r);s.targets={...DEFAULT_TARGETS,...s.targets};s.ai={...AI_DEFAULTS,...(s.ai||{})};return s}}catch(e){}
  const s=demoState();localStorage.setItem(STORE_KEY,JSON.stringify(s));return s}
-function save(){try{localStorage.setItem(STORE_KEY,JSON.stringify(state))}catch(e){alert("Storage full — remove a photo or reset demo data in More.")}}
+function save(){state.lastSavedAt=new Date().toISOString();try{localStorage.setItem(STORE_KEY,JSON.stringify(state))}catch(e){alert("Storage full — remove a photo or reset demo data in More.")}}
 function day(key=todayKey()){if(!state.days[key])state.days[key]=blankDay();
  const d=state.days[key];d.meals??=[];d.gym??=[];d.mealPhotos??=[];d.vitals??={hrv:null,rhr:null};
  d.fasting??={start:null,end:null,targetH:16,firstMeal:null,lastMeal:null};d.waterTicks??={warm:false,beforeLunch:false,beforeDinner:false};return d}
@@ -183,7 +193,7 @@ function verdictFor(key){const d=day(key),def=round(burn(d)-eaten(d)),rec=recove
  const pace=def>0?(def*7/7700).toFixed(2):"0.00";
  const lines=[def>0?`Deficit ${fmtInt(def)} kcal · ≈${pace} kg/week pace to ${fmt1(state.targets.targetWeightKg)} kg`:`Surplus ${fmtInt(-def)} kcal — pace paused today`,
  `Protein ${fmtInt(proteinEaten(d))}/${state.targets.protein}g · Steps ${fmtInt(d.steps)} · Gym ${fmtKcal(gymKcal(d))}`,
- `Water ${fmtL(d.waterMl)}/${fmtL(state.targets.waterMl)} · Sleep ${d.sleep?fmt1(d.sleep.hours)+"h":"—"} · Recovery ${rec.pct==null?"—":rec.pct+"%"}`];
+ `Water ${fmtL(d.waterMl)}/${fmtL(state.targets.waterMl)} · Sleep ${d.sleep?fmtHM(d.sleep.hours):"—"} · Recovery ${rec.pct==null?"—":rec.pct+"%"}`];
  const fix=proteinEaten(d)<state.targets.protein*.7?"Fix: protein is low — anchor the next meal with protein."
   :d.waterMl<state.targets.waterMl*.7?"Fix: water behind — drink a glass now."
   :(d.steps||0)<6000?"Fix: steps low — a terrace walk closes the gap."
@@ -333,13 +343,13 @@ function todayCards(){const d=day(),rec=recovery(),s=strain(d),sleepH=d.sleep?.h
  const hero=`<div class="dials">
   ${dial("recovery","Recovery",rec.pct==null?"—":rec.pct+"%",rec.pct==null?"no signals":`${bandWord(rec.band)} · tap why`,(rec.pct||0)/100,rec.band==="green"?"var(--green)":rec.band==="yellow"?"var(--yellow)":"var(--red)")}
   ${dial("strain","Strain",fmt1(s),"of 21",s/21,"var(--sky)")}
-  ${dial("sleep","Sleep",sleepH==null?"—":fmt1(sleepH)+"h",sleepH==null?"—":`${round(sleepH/state.targets.sleepNeedH*100)}% of need`,(sleepH||0)/state.targets.sleepNeedH,"var(--violet)")}</div>
+  ${dial("sleep","Sleep",sleepH==null?"—":fmtHM(sleepH),sleepH==null?"—":`${round(sleepH/state.targets.sleepNeedH*100)}% of need`,(sleepH||0)/state.targets.sleepNeedH,"var(--violet)")}</div>
   <p class="center" style="margin:8px 0 4px"><strong>${guidance}</strong></p>
-  <p class="center muted small">${rec.signals}/${rec.ofSignals} signals · ${rec.confidence} confidence${rec.calibrating?" · calibrating (<7 nights)":""}</p>`;
+  ${syncLineHTML()}<p class="center muted small">${rec.signals}/${rec.ofSignals} signals · ${rec.confidence} confidence${rec.calibrating?" · calibrating (<7 nights)":""}</p>`;
  const left=round(state.targets.kcal-eaten(d));
  const stats=`<div class="flex" style="margin-bottom:10px">${sevenDayPill(k=>state.days[k]?eaten(state.days[k]):null)}<span class="pill">kcal eaten</span></div>
   <div class="stat-row">${stat(fmtInt(left),"kcal left")}${stat(fmtInt(proteinEaten(d))+"g","protein / "+state.targets.protein+"g")}
-  ${stat(fmtL(d.waterMl),"water / "+fmtL(state.targets.waterMl))}${stat(fmt1(latestWeight())+" kg","weight → "+fmt1(state.targets.targetWeightKg))}
+  ${stat(fmtL(d.waterMl),"water / "+fmtL(state.targets.waterMl))}${stat(fmtKg(latestWeight())+" kg","weight → "+fmt1(state.targets.targetWeightKg))}
   ${stat(fmtInt(d.steps),"steps")}${stat(fmtInt(burn(d)),"burnt est.")}${stat(fmtInt(burn(d)-eaten(d)),"deficit")}</div>
   <form id="vitals-form" class="form" style="margin-top:12px"><div class="row">
    <label>HRV ms (optional, manual) <input name="hrv" type="number" min="1" value="${d.vitals.hrv??""}" placeholder="—"></label>
@@ -351,23 +361,35 @@ function todayCards(){const d=day(),rec=recovery(),s=strain(d),sleepH=d.sleep?.h
  return[{id:"hero",title:"Today",summary:fmtDate(todayKey()),body:hero,cls:"hero"},
  {id:"fasting-timer",title:"Fasting",summary:fastSummary(),body:fastingHTML(false),cls:"fasting-hero"},
  {id:"today-numbers",title:"Numbers",summary:`${fmtInt(eaten(d))} kcal`,body:stats},
- {id:"weight",title:"Weight",summary:fmt1(latestWeight())+" kg",body:weightHTML()},
+ {id:"weight",title:"Weight",summary:fmtKg(latestWeight())+" kg",body:weightHTML()},
  {id:"verdict",title:"Verdict",summary:`${fmtInt(v.deficit)} deficit`,body:verdict}];}
-function weightHTML(){const entries=Object.keys(state.days).sort().filter(k=>state.days[k].weightKg!=null)
+function weightHTML(){const all=Object.keys(state.days).sort().filter(k=>state.days[k].weightKg!=null)
  .map(k=>({k,w:state.days[k].weightKg}));
- const pts=entries.slice(-14);let chart="<p class='muted small'>Log a weigh-in to see the trend.</p>";
- if(pts.length>1){const min=Math.min(...pts.map(p=>p.w),state.targets.targetWeightKg)-.4,max=Math.max(...pts.map(p=>p.w))+.4;
-  const xy=pts.map((p,i)=>`${20+i*(600/(pts.length-1))},${130-(p.w-min)/(max-min)*105}`).join(" ");
-  const gy=130-(state.targets.targetWeightKg-min)/(max-min)*105;
-  chart=`<svg viewBox="0 0 640 150" style="width:100%"><line x1="20" x2="620" y1="${gy}" y2="${gy}" stroke="var(--accent)" stroke-dasharray="5 5"/>
-   <text x="620" y="${gy-6}" text-anchor="end" font-size="11" fill="var(--muted)">goal ${fmt1(state.targets.targetWeightKg)} kg</text>
-   <polyline points="${xy}" fill="none" stroke="var(--sky)" stroke-width="3" stroke-linejoin="round"/>
-   ${pts.map((p,i)=>`<circle cx="${20+i*(600/(pts.length-1))}" cy="${130-(p.w-min)/(max-min)*105}" r="4" fill="var(--sky)"><title>${fmtDate(p.k)} · ${fmt1(p.w)} kg</title></circle>`).join("")}</svg>`;}
- return`${chart}<form id="weight-form" class="form"><div class="row">
+ const range=state.weightRange||"All",entries=all.filter(e=>inRange(e.k,range));
+ const avg7=all.filter(e=>e.k>=addDays(todayKey(),-6));
+ const avg=avg7.length?avg7.reduce((a,e)=>a+e.w,0)/avg7.length:null;
+ let forecast="Log weigh-ins over 7+ days for a forecast date.";
+ if(all.length>=3){const span=(new Date(all.at(-1).k)-new Date(all[0].k))/864e5;
+  if(span>=7){const pace=(all.at(-1).w-all[0].w)/span*7,left=all.at(-1).w-state.targets.targetWeightKg;
+   if(left<=0)forecast="Goal reached 🎉";
+   else if(pace<-0.05){const days=left/-pace*7,dt=new Date(Date.now()+days*864e5);
+    forecast=`Pace ${pace.toFixed(2)} kg/week → ${fmtKg(state.targets.targetWeightKg)} kg around ${dt.toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"})}`;}
+   else forecast=`Pace ${pace.toFixed(2)} kg/week — not yet heading to goal.`;}}
+ let chart="<p class='muted small'>Log a weigh-in to see the trend.</p>";
+ if(entries.length>1){const min=Math.min(...entries.map(p=>p.w),state.targets.targetWeightKg)-.4,max=Math.max(...entries.map(p=>p.w))+.4;
+  const W=Math.max(640,entries.length*46),x=i=>20+i*((W-40)/(entries.length-1)),y=w=>130-(w-min)/(max-min)*105;
+  const gy=y(state.targets.targetWeightKg);
+  chart=`<div class="chart-scroll"><svg viewBox="0 0 ${W} 150" style="width:${W}px;max-width:none"><line x1="20" x2="${W-20}" y1="${gy}" y2="${gy}" stroke="var(--accent)" stroke-dasharray="5 5"/>
+   <text x="${W-20}" y="${gy-6}" text-anchor="end" font-size="11" fill="var(--muted)">goal ${fmtKg(state.targets.targetWeightKg)} kg</text>
+   <polyline points="${entries.map((p,i)=>`${x(i)},${y(p.w)}`).join(" ")}" fill="none" stroke="var(--sky)" stroke-width="3" stroke-linejoin="round"/>
+   ${entries.map((p,i)=>`<circle cx="${x(i)}" cy="${y(p.w)}" r="4" fill="var(--sky)"><title>${fmtDate(p.k)} · ${fmtKg(p.w)} kg</title></circle>`).join("")}</svg></div>`;}
+ return`${rangeChips("weight",range)}${chart}
+  <p class="muted small">7-day average ${avg==null?"—":fmtKg(avg)+" kg"} · ${forecast}</p>
+  <form id="weight-form" class="form"><div class="row">
   <label>Date <input type="date" name="date" value="${todayKey()}"></label>
-  <label>Weight kg <input type="number" name="kg" step="0.1" min="30" max="250" placeholder="70.0" required></label>
+  <label>Weight kg <input type="number" name="kg" step="0.01" min="30" max="250" placeholder="70.00" required></label>
   <button class="primary" type="submit">Log</button></div></form>
-  <ul class="list">${entries.slice(-5).reverse().map(e=>`<li><span>${fmtDate(e.k)}</span><span>${fmt1(e.w)} kg
+  <ul class="list scroll-list">${[...entries].reverse().map(e=>`<li><span>${fmtDate(e.k)}</span><span>${fmtKg(e.w)} kg
    <button class="act" data-del-weight="${e.k}" aria-label="Delete weigh-in">✕</button></span></li>`).join("")}</ul>`}
 /* fasting (timer + detail) */
 function fastSummary(){const i=fastInfo();return i?`${hms(i.hours)} · ${i.stage.name}`:"not fasting"}
@@ -406,36 +428,44 @@ function fastingHTML(detail){const d=day(),info=fastInfo(d);
  return h}
 /* SLEEP */
 function sleepCards(){const d=day(),rec=recovery(),{debt}=sleepDebt();
- const keys=Array.from({length:14},(_,i)=>addDays(todayKey(),i-13));
- const W=640,H=200,pad=24,bw=(W-pad*2)/14,maxH=10;
+ const range=state.sleepRange||"All";
+ const allKeys=Object.keys(state.days).sort().filter(k=>state.days[k].sleep);
+ const first=allKeys[0]||todayKey();
+ const spanDays=Math.max(14,Math.round((new Date(todayKey())-new Date(first))/864e5)+1);
+ const want=RANGES.find(r=>r[0]===range)?.[1]??Infinity;
+ const n=Math.min(spanDays,want===Infinity?spanDays:want);
+ const keys=Array.from({length:n},(_,i)=>addDays(todayKey(),i-(n-1)));
+ const H=200,pad=24,bw=Math.max(16,Math.min(42,592/Math.max(n,1))),W=Math.max(640,pad*2+bw*n),maxH=10;
  const bars=keys.map((key,i)=>{const dd=state.days[key],hours=dd?.sleep?.hours,r=recovery(key);
   const color=r.band==="green"?"var(--green)":r.band==="yellow"?"var(--yellow)":r.band==="red"?"var(--red)":"var(--track)";
   const h=hours==null?4:hours/maxH*(H-52);
   return`<rect class="sleep-bar" data-key="${key}" x="${pad+i*bw+3}" y="${H-30-h}" width="${bw-6}" height="${h}" rx="5" fill="${color}" opacity="${hours==null?.35:.92}"/>
   <text x="${pad+i*bw+bw/2}" y="${H-11}" text-anchor="middle" font-size="10" fill="var(--muted)">${new Date(key+"T12:00:00").getDate()}</text>`}).join("");
  const needY=H-30-state.targets.sleepNeedH/maxH*(H-52);
- const chart=`<div class="sleep-chart" id="sleep-chart"><svg viewBox="0 0 ${W} ${H}">
+ const chart=`${rangeChips("sleep",range)}<div class="sleep-chart chart-scroll" id="sleep-chart"><svg viewBox="0 0 ${W} ${H}" style="width:${W}px;max-width:none">
   <line x1="${pad}" x2="${W-pad}" y1="${needY}" y2="${needY}" stroke="var(--muted)" stroke-dasharray="4 4"/>
   <text x="${W-pad}" y="${needY-5}" text-anchor="end" font-size="10" fill="var(--muted)">need ${fmt1(state.targets.sleepNeedH)}h</text>${bars}</svg>
   <div id="sleep-tooltip" class="tooltip" hidden></div></div>
   <div class="legend"><span><i style="background:var(--green)"></i>Recovery 67–100</span>
   <span><i style="background:var(--yellow)"></i>34–66</span><span><i style="background:var(--red)"></i>0–33</span>
   <span>dashed = need · hover/tap/drag a bar</span></div>`;
- const last7=keys.slice(-7).map(k=>state.days[k]?.sleep?.hours).filter(h=>h!=null);
+ const last7=Array.from({length:7},(_,i)=>addDays(todayKey(),i-6)).map(k=>state.days[k]?.sleep?.hours).filter(h=>h!=null);
  const avg=last7.length?last7.reduce((a,b)=>a+b,0)/last7.length:null;
- const hero=`<div class="dials" style="grid-template-columns:1fr">${dial("sleep","Sleep",d.sleep?fmt1(d.sleep.hours)+"h":"—",
+ const hero=`<div class="dials" style="grid-template-columns:1fr">${dial("sleep","Sleep",d.sleep?fmtHM(d.sleep.hours):"—",
    d.sleep?`${round(d.sleep.hours/state.targets.sleepNeedH*100)}% of need`:"—",(d.sleep?.hours||0)/state.targets.sleepNeedH,"var(--violet)")}</div>
   <div class="stat-row">${stat(fmt1(state.targets.sleepNeedH)+"h","need")}${stat(fmt1(debt)+"h","7d debt")}
   ${stat(d.sleep?fmtTime(d.sleep.bed)+" → "+fmtTime(d.sleep.wake):"—","bed → wake")}
   ${stat(d.sleep?esc(d.sleep.source||"manual"):"—","source")}${stat(avg?fmt1(avg)+"h":"—","7d average")}
   ${stat(rec.pct==null?"—":rec.pct+"%","recovery")}</div>
-  <p class="muted small">Estimate from phone use / manual entry — no sleep stages without a watch.</p>`;
- const edit=`<form id="sleep-edit" class="form"><div class="row">
+  ${syncLineHTML()}<p class="muted small">Estimate from phone use / manual entry — no sleep stages without a watch.</p>`;
+ const list=`<ul class="list scroll-list">${[...allKeys].reverse().map(k=>{const sl=state.days[k].sleep;
+  return`<li><span>${fmtDate(k)}</span><span>${fmtTime(sl.bed)} → ${fmtTime(sl.wake)} · ${fmtHM(sl.hours)}</span></li>`}).join("")}</ul>`;
+ const edit=list+`<form id="sleep-edit" class="form"><div class="row">
   <label>Bed <input type="datetime-local" name="bed" value="${toLocalInput(d.sleep?.bed)}" required></label>
   <label>Wake <input type="datetime-local" name="wake" value="${toLocalInput(d.sleep?.wake)}" required></label></div>
   <button class="ghost" type="submit">Save sleep (manual)</button></form>`;
- return[{id:"sleep-hero",title:"Sleep",summary:d.sleep?fmt1(d.sleep.hours)+"h":"—",body:hero,cls:"hero"},
- {id:"sleep-chart",title:"Last 14 nights",summary:avg?"avg "+fmt1(avg)+"h":"",body:chart},
+ return[{id:"sleep-hero",title:"Sleep",summary:d.sleep?fmtHM(d.sleep.hours):"—",body:hero,cls:"hero"},
+ {id:"sleep-chart",title:"Sleep history · "+range,summary:avg?"avg "+fmtHM(avg):"",body:chart},
  {id:"sleep-edit",title:"Edit sleep",summary:"manual",body:edit}];}
 /* STRAIN + GYM + COACH */
 let gymDraft={exercise:"Treadmill walk"};
@@ -445,7 +475,7 @@ function strainCards(){const d=day(),s=strain(d),rec=recovery();
   ${stat(d.steps==null?"—":fmt1(distanceKm(d))+" km","distance est.")}
   ${stat(fmtInt(activeKcal(d)),"active kcal")}${stat(fmtInt(gymKcal(d)),"gym kcal")}
   ${stat(fmtInt(burn(d)),"total burn est.")}${stat(fmtInt(state.targets.restingKcal),"resting")}</div>
-  <p class="muted small">Active = larger of steps estimate vs gym — no double-count. Standalone: steps are demo/manual (Sync pill), no Apple Health.</p>
+  ${syncLineHTML()}<p class="muted small">Active = larger of steps estimate vs gym — no double-count. Standalone: steps are demo/manual (Sync pill), no Apple Health.</p>
   <form id="steps-form" class="form"><div class="row">
    <label>Steps today (manual) <input name="steps" type="number" min="0" value="${d.steps??""}" placeholder="—"></label>
    <button class="ghost" type="submit">Save steps</button></div></form>`;
@@ -551,7 +581,8 @@ function foodCards(){const d=day(),info=enoughInfo();
    <div class="flex"><button type="button" class="ghost" id="off-search">Search Open Food Facts (no key)</button>
    <span class="muted small">Packaged foods: kcal/protein per 100g, source labelled.</span></div>
    <div id="off-results" class="muted small"></div>
-   <label>Food <input name="name" id="food-name" value="${esc(foodDraft.name)}" required></label>
+   <label>Food <input name="name" id="food-name" value="${esc(foodDraft.name)}" autocomplete="off" required></label>
+   <div class="chips" id="food-suggest"></div>
    <div class="row"><label>Qty <input name="qty" id="food-qty" type="number" min="0.25" step="0.25" value="${foodDraft.qty}"></label>
    <label>Unit <select name="unit" id="food-unit">${[["g","grams"],["piece","pieces"],["plate","plate"],["bowl","bowl"],["cup","cup"]]
      .map(([v,l])=>`<option value="${v}" ${foodDraft.unit===v?"selected":""}>${l}</option>`).join("")}</select></label></div>
@@ -658,7 +689,7 @@ function historyCards(){const key=state.historyDate||todayKey(),d=day(key),rec=r
  const fastH=d.fasting.start?fastInfo(d)?.hours:null;
  const summary=`<div class="stat-row">${stat(fmtInt(eaten(d)),"kcal eaten")}${stat(fmtInt(proteinEaten(d))+"g","protein")}
   ${stat(fmtInt(burn(d)),"burnt est.")}${stat(fmtInt(d.steps),"steps")}
-  ${stat(d.sleep?fmt1(d.sleep.hours)+"h":"—","sleep")}${stat(fmtL(d.waterMl),"water")}
+  ${stat(d.sleep?fmtHM(d.sleep.hours):"—","sleep")}${stat(fmtL(d.waterMl),"water")}
   ${stat(fastH==null?"—":hms(fastH),"fast")}${stat(d.weightKg==null?"—":fmt1(d.weightKg)+" kg","weight")}
   ${stat(rec.pct==null?"—":rec.pct+"%","recovery")}${stat(ci?`Day ${ci.cycleDay} ${ci.phase}`:"—","cycle")}</div>
   ${d.fasting.firstMeal?`<p class="muted small">Ate ${d.fasting.firstMeal}–${d.fasting.lastMeal||"—"}</p>`:""}`;
@@ -835,11 +866,13 @@ function bind(){
   day().vitals={hrv:Number(fd.get("hrv"))||null,rhr:Number(fd.get("rhr"))||null};save();renderAll()});
  $("#weight-form")?.addEventListener("submit",e=>{e.preventDefault();const fd=new FormData(e.target);
   day(fd.get("date")).weightKg=Number(fd.get("kg"));save();renderAll()});
+ $$("[data-range-weight]").forEach(b=>b.onclick=()=>{state.weightRange=b.dataset.rangeWeight;save();renderAll()});
+ $$("[data-range-sleep]").forEach(b=>b.onclick=()=>{state.sleepRange=b.dataset.rangeSleep;save();renderAll()});
  $$("[data-del-weight]").forEach(b=>b.onclick=()=>{day(b.dataset.delWeight).weightKg=null;save();renderAll()});
  /* sleep chart tooltip hover/tap/drag */
  const tip=$("#sleep-tooltip");
  if(tip)$$(".sleep-bar").forEach(bar=>{const show=()=>{const key=bar.dataset.key,d=state.days[key],r=recovery(key);
-   tip.innerHTML=d?.sleep?`<strong>${fmtDate(key)}</strong><br>Recovery ${r.pct??"—"}%<br>${fmtTime(d.sleep.bed)} → ${fmtTime(d.sleep.wake)} · ${fmt1(d.sleep.hours)}h`
+   tip.innerHTML=d?.sleep?`<strong>${fmtDate(key)}</strong><br>Recovery ${r.pct??"—"}%<br>${fmtTime(d.sleep.bed)} → ${fmtTime(d.sleep.wake)} · ${fmtHM(d.sleep.hours)}`
     :`<strong>${fmtDate(key)}</strong><br>No sleep logged`;
    const wrap=$("#sleep-chart").getBoundingClientRect(),rect=bar.getBoundingClientRect();
    tip.style.left=`${clamp(rect.left-wrap.left+rect.width/2,60,wrap.width-60)}px`;
@@ -919,12 +952,25 @@ function bind(){
      ${esc(h.name)}${h.brand?" · "+esc(h.brand):""} — ${round(h.kcal100)} kcal · ${fmt1(h.protein100||0)}g /100g</button>`).join(" ");
    $$("[data-off-pick]").forEach(b=>b.onclick=()=>{const h=hits[Number(b.dataset.offPick)];
     offFood={name:h.name,kcal100:h.kcal100,protein100:h.protein100||0};
-    foodDraft.name=h.name;foodDraft.qty=100;foodDraft.unit="g";renderAll()});
+    foodDraft.name=h.name;if(foodDraft.unit==="g")foodDraft.qty=100;renderAll() /* unit stays selected */});
   }catch(err){box.textContent="Open Food Facts search failed (network/CORS). Use built-in presets or manual kcal."}});
  const syncFoodDraft=()=>{foodDraft.name=$("#food-name").value;foodDraft.qty=Number($("#food-qty").value)||1;
   foodDraft.unit=$("#food-unit").value;$("#food-preview").textContent=foodPreview();
   const slider=$("#food-slider");slider.max=foodDraft.unit==="g"?500:4;slider.value=foodDraft.qty};
  ["food-name","food-qty","food-unit"].forEach(id=>$("#"+id)?.addEventListener("input",syncFoodDraft));
+ const nameInput=$("#food-name");
+ if(nameInput){const norm=t=>t.toLowerCase().replace(/[^a-z ]/g,"").replace(/(.)\1+/g,"$1");
+  const dist=(a,b)=>{const d=Array.from({length:b.length+1},(_,i)=>i);
+   for(let i=1;i<=a.length;i++){let prev=d[0];d[0]=i;
+    for(let j=1;j<=b.length;j++){const t=d[j];d[j]=Math.min(d[j]+1,d[j-1]+1,prev+(a[i-1]===b[j-1]?0:1));prev=t}}return d[b.length]};
+  const showSuggest=()=>{const q=norm(nameInput.value.trim());const box=$("#food-suggest");if(!box)return;
+   if(q.length<2){box.innerHTML="";return}
+   const hits=Object.keys(FOODS).map(f=>({f,score:f.includes(q)?0:Math.min(...f.split(" ").map(w=>dist(q,w)),dist(q,norm(f)))}))
+    .filter(h=>h.score<=2).sort((a,b)=>a.score-b.score).slice(0,6);
+   box.innerHTML=hits.map(h=>`<button type="button" class="chip-btn" data-suggest-pick="${esc(h.f)}">${h.f} · ${FOODS[h.f].kcal} kcal · ${FOODS[h.f].protein}g /100g</button>`).join("")
+    +(hits.length?"":`<span class="muted small">No preset match — try Open Food Facts search above.</span>`);
+   $$("[data-suggest-pick]").forEach(b=>b.onclick=()=>{foodDraft.name=b.dataset.suggestPick;renderAll()})};
+  nameInput.addEventListener("input",showSuggest);}
  $("#food-slider")?.addEventListener("input",e=>{$("#food-qty").value=e.target.value;syncFoodDraft()});
  $$("#share-seg button").forEach(b=>b.onclick=()=>{foodDraft.sharing=b.dataset.sharing==="1";
   foodDraft.sharePct=foodDraft.sharing?round(100/foodDraft.people):100;renderAll()});
@@ -1082,6 +1128,22 @@ function bindCycle(){
    if(el&&info)el.innerHTML=cycleDayHTML(key,info);
    $$("[data-cal-day]").forEach(x=>x.classList.toggle("selected",x.dataset.calDay===key));
    $$("[data-cal-day]").forEach(x=>x.classList.toggle("pending",x.dataset.calDay===key));});});}
+/* PWA install hint */
+let deferredInstall=null;
+window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferredInstall=e;showInstallHint()});
+function showInstallHint(){
+ if(localStorage.getItem("health-install-dismissed"))return;
+ if(matchMedia("(display-mode: standalone)").matches||navigator.standalone)return;
+ let el=document.getElementById("install-hint");if(el)return;
+ el=document.createElement("div");el.id="install-hint";el.className="install-hint";
+ const ios=/iphone|ipad/i.test(navigator.userAgent);
+ el.innerHTML=`<span>📲 Install Health: ${ios?"Share ⬆ → <strong>Add to Home Screen</strong>":"add to home screen for full-screen app"}</span>
+  ${deferredInstall?'<button class="primary" id="install-btn">Install</button>':""}
+  <button class="ghost" id="install-dismiss" aria-label="Dismiss">✕</button>`;
+ document.body.appendChild(el);
+ el.querySelector("#install-dismiss").onclick=()=>{localStorage.setItem("health-install-dismissed","1");el.remove()};
+ const btn=el.querySelector("#install-btn");
+ if(btn)btn.onclick=async()=>{deferredInstall.prompt();await deferredInstall.userChoice;el.remove()};}
 /* init */
 document.addEventListener("DOMContentLoaded",()=>{
  $("#theme-toggle").onclick=()=>{state.theme=document.documentElement.dataset.theme==="dark"?"light":"dark";save();renderAll()};
@@ -1094,6 +1156,7 @@ document.addEventListener("DOMContentLoaded",()=>{
   $("#sheet-backdrop").hidden=true;renderAll()}});
  $("#sheet-close").onclick=()=>$("#sheet-backdrop").hidden=true;
  $("#sheet-backdrop").addEventListener("click",e=>{if(e.target.id==="sheet-backdrop")e.currentTarget.hidden=true});
- renderAll();
+ renderAll();showInstallHint();
+ if("serviceWorker" in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("sw.js").catch(()=>{});
  setInterval(()=>{const typing=/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName||"");
   if(!typing&&(activeTab==="today"||activeTab==="food"))renderAll()},60000);});

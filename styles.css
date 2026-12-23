@@ -121,3 +121,9 @@ a.link-btn{display:inline-block;background:var(--surface2);color:var(--text);bor
 .card a{color:var(--accent)}
 button:disabled{opacity:.55;cursor:wait}
 @media(max-width:520px){.review-item{grid-template-columns:1fr 58px 58px 62px 26px}}
+
+.sync-line{font-size:.78rem;color:var(--muted);text-align:center;margin:6px 0}
+.sync-line.stale{color:#eab308}
+.chart-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.scroll-list{max-height:260px;overflow-y:auto}
+.install-hint{position:fixed;left:12px;right:12px;bottom:calc(var(--tab-h) + env(safe-area-inset-bottom) + 10px);z-index:60;display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:18px;padding:12px 14px;box-shadow:0 12px 32px rgba(0,0,0,.35);font-size:.9rem;max-width:720px;margin:0 auto}

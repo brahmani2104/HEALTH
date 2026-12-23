@@ -10,6 +10,22 @@ cycle calendar, light/dark themes, movable collapsible cards.
 > personal data**: the seed data is invented and labelled **"demo data"** in
 > the UI. Everything you log stays in your own browser.
 
+## 📲 Install as an app (PWA)
+
+**Live app: https://brahmani2104.github.io/HEALTH/**
+
+Health is an installable PWA — full-screen, own icon, works offline after
+first load. Your entries stay on your phone (localStorage).
+
+- **iPhone (Safari):** open the live link → tap **Share ⬆** → **Add to
+  Home Screen** → **Add**. Open "Health" from your home screen.
+- **Android (Chrome):** open the live link → tap **Install** in the
+  in-app hint, or ⋮ menu → **Install app / Add to Home screen**.
+
+Note: the PWA has no Apple Health auto-sync and no Muse widget — steps and
+sleep are manual/demo here. Photo AI needs your own free Gemini/OpenAI key
+(More tab); Google Lens button included.
+
 ## Preview (demo data)
 
 | Website — Today | Website — Food |
