@@ -406,11 +406,18 @@ cached `app.js`/`styles.css`. If you changed the data shape, bump
 | `app.js` | State, recovery/strain/fasting/cycle maths, rendering, wiring |
 | `README.md` | This guide |
 
-## AI extensions · cloud DB · wearables (new)
-More → **AI · Account · Wearables**: 5 AI options for Android + iOS
-(ChatGPT, Gemini, Claude via your own API key; Copilot and Meta AI as
-sign-in links — they offer no public consumer API key), a secure per-user
-cloud database (Supabase + Row-Level Security, each person sees only their
-own data), and Fitbit / WHOOP / Gabbit Ring connect toggles.
-Owner one-time setup: see [SETUP.md](SETUP.md). No personal data in this
-repo — demo seed only, labelled.
+## Settings: account · AI · wearables live sync
+**Settings** tab (its own tab): sign up with your own email (secure
+per-user Supabase DB, Row-Level Security — each person sees only their own
+data), 5 AI options for Android + iOS (ChatGPT, Gemini, Claude via your
+own API key; Copilot and Meta AI as sign-in links — no public consumer
+API key), and **Fitbit / WHOOP / Gabbit Ring live sync**: connect your own
+wearable account once, then steps, active kcal, sleep, HRV, resting HR,
+SpO₂ and WHOOP recovery/strain sync automatically (on open, every 15 min,
+Sync button) — no manual entry. The app owner needs no wearable; each
+shared user connects theirs. Wearable tokens are stored server-side only
+(Supabase Edge Function), per user, never in this public code.
+Source priority: wearable data wins over Apple Health field-by-field;
+Apple Health fills only gaps; steps/calories never double-counted.
+Owner one-time developer setup: see [SETUP.md](SETUP.md). No personal
+data in this repo — demo seed only, labelled.

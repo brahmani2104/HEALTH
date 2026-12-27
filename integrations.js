@@ -1,16 +1,29 @@
-/* Health integrations: 5 AI providers, Supabase per-user cloud DB, wearables.
-   No keys/secrets are embedded. Every user enters their own key/account on
-   their own device; keys stay in localStorage and are never committed. */
+/* Health Settings: account (Supabase per-user DB), 5 AI options, and
+   Fitbit / WHOOP / Gabbit live sync for people this app is shared with.
+   The app owner does NOT need a Fitbit/WHOOP: each shared user signs up
+   with their own email, taps Connect once, approves their OWN wearable
+   account, and data then syncs automatically (on open, every 15 min while
+   open, and via Sync). Wearable tokens are exchanged and stored ONLY by
+   the Supabase Edge Function (supabase/functions/wearables) against that
+   user's account — never in this public code, never shared between users.
+   Owner one-time setup (developer apps + secrets): see SETUP.md. */
 (function(){
 "use strict";
-const K="health-integrations-v1";
+/* OWNER: fill these PUBLIC values once after SETUP.md (safe to commit:
+   Supabase anon key + OAuth client IDs are public identifiers).
+   Client SECRETS go only in Supabase Edge Function secrets, never here. */
+const OWNER={
+ supabaseUrl:"",        // e.g. https://xxxx.supabase.co
+ supabaseAnonKey:"",    // anon public key
+ googleClientId:"",     // Google Cloud OAuth client (Fitbit via Google Health API)
+ whoopClientId:""       // WHOOP developer app client id
+};
+const K="health-integrations-v2";
 const load=()=>{try{return JSON.parse(localStorage.getItem(K))||{}}catch(e){return{}}};
 const save=v=>localStorage.setItem(K,JSON.stringify(v));
 let cfg=load(); cfg.ai=cfg.ai||{}; cfg.db=cfg.db||{}; cfg.wear=cfg.wear||{};
+cfg.db.url=cfg.db.url||OWNER.supabaseUrl; cfg.db.anon=cfg.db.anon||OWNER.supabaseAnonKey;
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-/* 5 AI options available on Android + iOS. ChatGPT/Gemini/Claude accept a
-   personal API key. Copilot and Meta AI have no public consumer API key, so
-   they are sign-in links (open the app/web) — stated honestly in the UI. */
 const AI=[
  {id:"chatgpt",name:"ChatGPT (OpenAI)",key:true,link:"https://platform.openai.com/api-keys",hint:"Paste your OpenAI API key"},
  {id:"gemini",name:"Gemini (Google)",key:true,link:"https://aistudio.google.com/app/apikey",hint:"Paste your free Gemini key"},
@@ -18,106 +31,169 @@ const AI=[
  {id:"copilot",name:"Microsoft Copilot",key:false,link:"https://copilot.microsoft.com",hint:"No public API key — sign in with your Microsoft account in Copilot app/web"},
  {id:"metaai",name:"Meta AI",key:false,link:"https://www.meta.ai",hint:"No public API key — sign in with your Meta account in Meta AI app/web"}];
 const WEAR=[
- {id:"fitbit",name:"Fitbit",note:"OAuth (PKCE). Register a free app at dev.fitbit.com, paste Client ID."},
- {id:"whoop",name:"WHOOP",note:"OAuth. Register at developer.whoop.com; token exchange needs a small backend/proxy (client secret must never be in this public code)."},
- {id:"gabbit",name:"Gabbit Ring",note:"No public Gabbit API found — toggle saves preference; use manual entry / CSV import until Gabbit opens an API."}];
+ {id:"fitbit",name:"Fitbit",note:"Connect your Google account (Fitbit now uses Google Health API). Steps, active kcal, sleep, HRV, resting HR, SpO₂ sync automatically."},
+ {id:"whoop",name:"WHOOP",note:"Connect your WHOOP account. Recovery, strain, sleep, HRV, resting HR, SpO₂ sync automatically."},
+ {id:"gabbit",name:"Gabbit Ring",note:"No public Gabbit API. In the Gabit app turn ON Apple Health (iPhone) / Health Connect (Android) sharing, then connect Google Health below — ring data shared to Health Connect syncs in. A web app cannot read Apple Health directly (iOS limit), so on iPhone Gabbit-only data needs the native wrapper; nothing is typed manually."}];
+function wearStatus(id){const w=cfg.wear[id]||{};
+ return w.connected?`connected${w.lastSync?" · synced "+new Date(w.lastSync).toLocaleTimeString():""}`:"not connected"}
 function cardHTML(){
  const ai=AI.map(p=>`<div class="flex" style="justify-content:space-between"><span><strong>${p.name}</strong><br><span class="muted small">${p.hint}</span></span>
   <span class="pill">${p.key?(cfg.ai[p.id]?"key saved":"no key"):"sign-in link"}</span></div>
   ${p.key?`<label>${p.name} key <input type="password" data-ai-key="${p.id}" value="${esc(cfg.ai[p.id]||"")}" autocomplete="off"></label>`:""}
   <p class="muted small"><a href="${p.link}" target="_blank" rel="noopener noreferrer">Open / get access ↗</a></p>`).join("");
  const wear=WEAR.map(w=>`<div class="flex" style="justify-content:space-between"><span><strong>${w.name}</strong><br><span class="muted small">${w.note}</span></span>
-  <label><input type="checkbox" data-wear="${w.id}" ${cfg.wear[w.id]?.on?"checked":""}> On</label></div>
-  ${w.id!=="gabbit"?`<label>${w.name} Client ID <input data-wear-client="${w.id}" value="${esc(cfg.wear[w.id]?.clientId||"")}" autocomplete="off"></label>
+  <span class="pill">${wearStatus(w.id)}</span></div>
   <div class="flex"><button class="ghost" type="button" data-wear-connect="${w.id}">Connect ${w.name}</button>
   <button class="ghost" type="button" data-wear-sync="${w.id}">Sync now</button>
-  <span class="pill">${cfg.wear[w.id]?.token?"connected":"not connected"}</span></div>`:""}`).join("");
+  ${cfg.wear[w.id]?.connected?`<button class="ghost danger" type="button" data-wear-disconnect="${w.id}">Disconnect</button>`:""}</div>`).join("");
  return `<form id="integrations-form" class="form">
-  <h3>AI extensions (Android + iOS)</h3>${ai}
-  <h3>Your cloud account (secure DB)</h3>
-  <p class="muted small">Each person signs up with their own email; Row-Level Security means they only ever see their own rows. Setup: see SETUP.md (Supabase, free). Paste your project URL + anon (public) key — never a service-role key.</p>
-  <label>Supabase URL <input data-db="url" value="${esc(cfg.db.url||"")}" placeholder="https://xxxx.supabase.co"></label>
-  <label>Supabase anon key <input data-db="anon" type="password" value="${esc(cfg.db.anon||"")}"></label>
+  <h3>Your account</h3>
+  <p class="muted small">Sign up with your own email — your data and wearable connections are private to your account (Row-Level Security). Nobody else, including the app owner, sees them.</p>
+  ${OWNER.supabaseUrl?"":`<label>Supabase URL <input data-db="url" value="${esc(cfg.db.url||"")}" placeholder="https://xxxx.supabase.co"></label>
+  <label>Supabase anon key <input data-db="anon" type="password" value="${esc(cfg.db.anon||"")}"></label>`}
   <label>Email <input data-db="email" type="email" value="${esc(cfg.db.email||"")}"></label>
   <label>Password <input data-db="password" type="password" autocomplete="current-password"></label>
   <div class="flex"><button class="ghost" type="button" id="db-signup">Sign up</button>
   <button class="ghost" type="button" id="db-signin">Sign in</button>
   <button class="primary" type="button" id="db-sync">Sync my data ↑↓</button>
-  <span class="pill">${cfg.db.session?"signed in":"local only"}</span></div>
-  <h3>Wearables</h3>${wear}
+  <span class="pill">${cfg.db.session?"signed in":"not signed in"}</span></div>
+  <h3>Wearables · live sync</h3>
+  <p class="muted small">Connect once with your own account — after that sync is automatic on open and every 15 minutes. No manual entry. Fitbit/WHOOP/Gabbit data wins over Apple Health field-by-field; Apple Health fills only gaps, steps/calories never double-counted, source labelled per field.</p>${wear}
+  <h3>AI extensions (Android + iOS)</h3>${ai}
   <div class="flex"><button class="primary" type="submit">Save settings</button><span class="muted small" id="int-msg"></span></div>
-  <p class="muted small">Privacy: no personal data is in this repo (demo seed only, labelled). Your entries, keys and tokens stay on your device unless you sign in and tap Sync, then only your account can read them.</p></form>`;
+  <p class="muted small">Privacy: no owner's personal data is in this repo (demo seed only, labelled). AI keys stay on your device; wearable tokens stay server-side under your account only.</p></form>`;
 }
 const msg=t=>{const e=document.getElementById("int-msg");if(e)e.textContent=t};
+function readForm(){const f=document.getElementById("integrations-form");if(!f)return;
+ f.querySelectorAll("[data-ai-key]").forEach(i=>cfg.ai[i.dataset.aiKey]=i.value.trim());
+ f.querySelectorAll("[data-db]").forEach(i=>cfg.db[i.dataset.db]=i.value.trim());save(cfg)}
 async function dbAuth(path){
+ readForm();
+ if(!cfg.db.url||!cfg.db.anon)throw new Error("App owner must finish SETUP.md (Supabase) first");
  const r=await fetch(`${cfg.db.url}/auth/v1/${path}`,{method:"POST",headers:{apikey:cfg.db.anon,"Content-Type":"application/json"},
   body:JSON.stringify({email:cfg.db.email,password:cfg.db.password})});
  const d=await r.json(); if(!r.ok)throw new Error(d.msg||d.message||"Auth failed");
- if(d.access_token){cfg.db.session={token:d.access_token,userId:d.user.id};save(cfg)} return d;
+ if(d.access_token){cfg.db.session={token:d.access_token,refresh:d.refresh_token,userId:d.user.id,exp:Date.now()+(d.expires_in||3600)*1000};save(cfg)} return d;
+}
+async function freshToken(){ // refresh Supabase session if near expiry
+ if(!cfg.db.session)throw new Error("Sign in first (Settings → Your account)");
+ if(cfg.db.session.exp&&Date.now()<cfg.db.session.exp-60000)return cfg.db.session.token;
+ const r=await fetch(`${cfg.db.url}/auth/v1/token?grant_type=refresh_token`,{method:"POST",
+  headers:{apikey:cfg.db.anon,"Content-Type":"application/json"},body:JSON.stringify({refresh_token:cfg.db.session.refresh})});
+ const d=await r.json(); if(!r.ok)throw new Error("Session expired — sign in again");
+ cfg.db.session={token:d.access_token,refresh:d.refresh_token,userId:d.user.id,exp:Date.now()+(d.expires_in||3600)*1000};save(cfg);
+ return cfg.db.session.token;
 }
 async function dbSync(){
- if(!cfg.db.session)throw new Error("Sign in first");
- const app=window.__healthApp, headers={apikey:cfg.db.anon,Authorization:`Bearer ${cfg.db.session.token}`,"Content-Type":"application/json",Prefer:"resolution=merge-duplicates"};
+ const token=await freshToken();
+ const app=window.__healthApp, headers={apikey:cfg.db.anon,Authorization:`Bearer ${token}`,"Content-Type":"application/json",Prefer:"resolution=merge-duplicates"};
  const state=JSON.parse(JSON.stringify(app.getState())); delete state.ai; // never sync API keys
  let r=await fetch(`${cfg.db.url}/rest/v1/health_state`,{method:"POST",headers,body:JSON.stringify({user_id:cfg.db.session.userId,state,updated_at:new Date().toISOString()})});
- if(!r.ok)throw new Error("Upload failed — did you run supabase/schema.sql?");
- r=await fetch(`${cfg.db.url}/rest/v1/health_state?select=state&user_id=eq.${cfg.db.session.userId}`,{headers});
- const rows=await r.json(); return rows.length?"Synced to your private account ✓":"Uploaded ✓";
+ if(!r.ok)throw new Error("Upload failed — owner: did you run supabase/schema.sql?");
+ return "Synced to your private account ✓";
 }
-function b64url(buf){return btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}
-async function pkce(){const v=b64url(crypto.getRandomValues(new Uint8Array(32)));
- const c=b64url(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(v)));return{v,c}}
-async function connect(id){
- const clientId=cfg.wear[id]?.clientId; if(!clientId)throw new Error("Paste Client ID first, Save settings");
- const {v,c}=await pkce(); cfg.wear[id].verifier=v; save(cfg);
- const redirect=location.origin+location.pathname;
- const u=id==="fitbit"
-  ?`https://www.fitbit.com/oauth2/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirect)}&scope=activity%20sleep%20heartrate&code_challenge=${c}&code_challenge_method=S256`
-  :`https://api.prod.whoop.com/oauth/oauth2/auth?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirect)}&scope=read:recovery%20read:sleep%20read:cycles&state=${id}`;
+/* ---- Wearables: OAuth connect (user's own account) + automatic sync ---- */
+const redirectURI=()=>location.origin+location.pathname;
+function connect(id){
+ if(!cfg.db.session)throw new Error("Sign in first, then Connect — tokens are stored under your account");
+ const nonce=Math.random().toString(36).slice(2,10);
+ sessionStorage.setItem("wear-oauth",JSON.stringify({id,nonce}));
+ let u;
+ if(id==="fitbit"||id==="gabbit"){ // Google Health API (Fitbit + Health Connect-shared Gabbit)
+  if(!OWNER.googleClientId)throw new Error("Owner must add Google Client ID (SETUP.md) before anyone can connect Fitbit");
+  const scopes=["activity_and_fitness","health_metrics_and_measurements","sleep"]
+   .map(s=>`https://www.googleapis.com/auth/googlehealth.${s}.readonly`).join(" ");
+  u="https://accounts.google.com/o/oauth2/v2/auth?"+new URLSearchParams({
+   client_id:OWNER.googleClientId,redirect_uri:redirectURI(),response_type:"code",
+   scope:scopes,access_type:"offline",prompt:"consent",state:`${id}.${nonce}`});
+ }else{
+  if(!OWNER.whoopClientId)throw new Error("Owner must add WHOOP Client ID (SETUP.md) before anyone can connect WHOOP");
+  u="https://api.prod.whoop.com/oauth/oauth2/auth?"+new URLSearchParams({
+   client_id:OWNER.whoopClientId,redirect_uri:redirectURI(),response_type:"code",
+   scope:"read:recovery read:sleep read:cycles read:workout offline",state:`${id}.${nonce}`});
+ }
  location.href=u;
 }
-async function handleRedirect(){
- const q=new URLSearchParams(location.search),code=q.get("code"); if(!code)return;
- const id=cfg.wear.fitbit?.verifier?"fitbit":"whoop";
- try{
-  if(id==="fitbit"){ // public PKCE client: no secret in code
-   const r=await fetch("https://api.fitbit.com/oauth2/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},
-    body:new URLSearchParams({client_id:cfg.wear.fitbit.clientId,grant_type:"authorization_code",code,code_verifier:cfg.wear.fitbit.verifier,redirect_uri:location.origin+location.pathname})});
-   const d=await r.json(); if(d.access_token){cfg.wear.fitbit.token=d.access_token;save(cfg)}
-  } else msg("WHOOP code received — exchange it via your backend proxy (see SETUP.md), then paste token in settings storage.");
- }catch(e){} history.replaceState({},"",location.pathname);
+async function edge(body){ // Supabase Edge Function: token exchange/storage + provider fetch
+ const token=await freshToken();
+ const r=await fetch(`${cfg.db.url}/functions/v1/wearables`,{method:"POST",
+  headers:{apikey:cfg.db.anon,Authorization:`Bearer ${token}`,"Content-Type":"application/json"},
+  body:JSON.stringify(body)});
+ const d=await r.json().catch(()=>({}));
+ if(!r.ok)throw new Error(d.error||"Wearable service error — owner: deploy supabase/functions/wearables (SETUP.md)");
+ return d;
 }
+async function handleRedirect(){
+ const q=new URLSearchParams(location.search),code=q.get("code"),state=q.get("state")||"";
+ if(!code)return;
+ history.replaceState({},"",location.pathname);
+ const saved=JSON.parse(sessionStorage.getItem("wear-oauth")||"{}");
+ const id=state.split(".")[0]||saved.id;
+ if(!id||state.split(".")[1]!==saved.nonce){msg("Connect cancelled (state mismatch) — try again");return}
+ sessionStorage.removeItem("wear-oauth");
+ try{await edge({action:"exchange",provider:id==="gabbit"?"fitbit":id,code,redirect_uri:redirectURI()});
+  cfg.wear[id]={...cfg.wear[id],connected:true};save(cfg);
+  msg(`${id} connected ✓ syncing…`);await syncWear(id);location.reload();
+ }catch(e){msg(e.message)}
+}
+/* Source priority per field: Fitbit / WHOOP / Gabbit (dedicated wearable,
+   more detailed) ALWAYS win over Apple Health. Apple Health only fills
+   fields no wearable supplied. Steps/calories are replaced by the winning
+   source, never added together (no double-counting). Every field keeps
+   its source label in day.fieldSources. */
+const PRIORITY={whoop:3,fitbit:3,gabbit:3,apple_health:1,manual:2,demo:0};
+function applyMetrics(id,m){ if(!m)return;
+ const app=window.__healthApp,day=app.ensureDay(app.todayKey());
+ day.fieldSources=day.fieldSources||{}; day.vitals=day.vitals||{};
+ const prio=PRIORITY[id]??2;
+ const set=(field,apply)=>{const cur=day.fieldSources[field];
+  if(cur==null||prio>=(PRIORITY[cur]??2)){apply();day.fieldSources[field]=id}};
+ if(m.steps!=null)set("steps",()=>day.steps=m.steps);
+ if(m.activeKcal!=null)set("activeKcal",()=>day.activeKcal=m.activeKcal);
+ if(m.sleep?.hours)set("sleep",()=>day.sleep={bed:m.sleep.bed,wake:m.sleep.wake,hours:m.sleep.hours,source:id});
+ const vit=(f,v,r)=>{if(v!=null)set(f,()=>day.vitals[f]=r(v))};
+ vit("hrv",m.hrv,Math.round); vit("rhr",m.rhr,Math.round);
+ vit("spo2",m.spo2,v=>Math.round(v*10)/10);
+ vit("recovery",m.recovery,Math.round);
+ vit("strain",m.strain,v=>Math.round(v*10)/10);
+ day.vitals.source=day.fieldSources.hrv||day.fieldSources.recovery||id;
+ if(id!=="apple_health"){cfg.wear[id]={...cfg.wear[id],connected:true,lastSync:Date.now()};save(cfg)}
+ app.save();app.renderAll();
+}
+/* Apple Health (iPhone): a web app cannot read HealthKit directly, so a
+   native wrapper / future iOS build passes metrics here. Priority rules
+   above guarantee wearable fields are never overwritten by Apple Health;
+   Apple Health fills only the gaps. */
+function applyAppleHealth(m){applyMetrics("apple_health",m)}
 async function syncWear(id){
- const app=window.__healthApp,today=app.todayKey(),day=app.ensureDay(today);
- if(id==="fitbit"){
-  const t=cfg.wear.fitbit?.token; if(!t)throw new Error("Connect Fitbit first");
-  const h={Authorization:`Bearer ${t}`};
-  const a=await(await fetch(`https://api.fitbit.com/1/user/-/activities/date/${today}.json`,{headers:h})).json();
-  if(a.summary){day.steps=a.summary.steps??day.steps;day.activeKcal=a.summary.activityCalories??day.activeKcal}
-  const s=await(await fetch(`https://api.fitbit.com/1.2/user/-/sleep/date/${today}.json`,{headers:h})).json();
-  const main=(s.sleep||[]).find(x=>x.isMainSleep); if(main)day.sleep={bed:main.startTime,wake:main.endTime,hours:main.minutesAsleep/60,source:"fitbit"};
- } else if(id==="whoop"){
-  const t=cfg.wear.whoop?.token; if(!t)throw new Error("WHOOP token needed (backend exchange, SETUP.md)");
-  const h={Authorization:`Bearer ${t}`};
-  const r=await(await fetch("https://api.prod.whoop.com/developer/v1/recovery?limit=1",{headers:h})).json();
-  const rec=r.records?.[0]?.score; if(rec)day.whoop={recovery:rec.recovery_score,hrv:rec.hrv_rmssd_milli,rhr:rec.resting_heart_rate};
- } else throw new Error("Gabbit has no public API yet — manual entry for now");
- app.save(); app.renderAll(); return `${id} synced ✓`;
+ const d=await edge({action:"sync",provider:id==="gabbit"?"fitbit":id});
+ applyMetrics(id,d.metrics);return `${id} synced ✓`;
+}
+async function syncAll(){ // automatic: on open + every 15 min + Sync pill
+ const ids=Object.keys(cfg.wear).filter(id=>cfg.wear[id]?.connected);
+ if(!ids.length||!cfg.db.session)return null;
+ let ok=0;for(const id of ids){try{await syncWear(id);ok++}catch(e){}}
+ return ok?`Synced ${ok} device(s) ✓`:null;
 }
 function bind(){
  const f=document.getElementById("integrations-form"); if(!f||f.dataset.bound)return; f.dataset.bound=1;
- f.addEventListener("submit",e=>{e.preventDefault();
-  f.querySelectorAll("[data-ai-key]").forEach(i=>cfg.ai[i.dataset.aiKey]=i.value.trim());
-  f.querySelectorAll("[data-db]").forEach(i=>cfg.db[i.dataset.db]=i.value.trim());
-  f.querySelectorAll("[data-wear]").forEach(i=>{cfg.wear[i.dataset.wear]={...cfg.wear[i.dataset.wear],on:i.checked}});
-  f.querySelectorAll("[data-wear-client]").forEach(i=>{const id=i.dataset.wearClient;cfg.wear[id]={...cfg.wear[id],clientId:i.value.trim()}});
-  save(cfg);msg("Saved on this device ✓")});
+ f.addEventListener("submit",e=>{e.preventDefault();readForm();msg("Saved on this device ✓")});
  const on=(sel,fn)=>f.querySelector(sel)?.addEventListener("click",async()=>{try{msg(await fn()||"Done ✓")}catch(e){msg(e.message)}});
- on("#db-signup",async()=>{f.requestSubmit();await dbAuth("signup");return"Check email to confirm, then Sign in"});
- on("#db-signin",async()=>{f.requestSubmit();await dbAuth("token?grant_type=password");location.reload()});
+ on("#db-signup",async()=>{await dbAuth("signup");return"Check email to confirm, then Sign in"});
+ on("#db-signin",async()=>{await dbAuth("token?grant_type=password");await syncAll().catch(()=>{});location.reload()});
  on("#db-sync",dbSync);
- f.querySelectorAll("[data-wear-connect]").forEach(b=>b.onclick=()=>connect(b.dataset.wearConnect).catch(e=>msg(e.message)));
+ f.querySelectorAll("[data-wear-connect]").forEach(b=>b.onclick=()=>{try{connect(b.dataset.wearConnect)}catch(e){msg(e.message)}});
  f.querySelectorAll("[data-wear-sync]").forEach(b=>b.onclick=async()=>{try{msg(await syncWear(b.dataset.wearSync))}catch(e){msg(e.message)}});
+ f.querySelectorAll("[data-wear-disconnect]").forEach(b=>b.onclick=async()=>{
+  const id=b.dataset.wearDisconnect;
+  try{await edge({action:"disconnect",provider:id==="gabbit"?"fitbit":id})}catch(e){}
+  cfg.wear[id]={connected:false};save(cfg);location.reload()});
 }
-window.HealthIntegrations={cardHTML,init(){handleRedirect();new MutationObserver(bind).observe(document.body,{childList:true,subtree:true});bind()}};
+window.HealthIntegrations={cardHTML,syncAll,applyAppleHealth,applyMetrics,init(){
+ handleRedirect();
+ new MutationObserver(bind).observe(document.body,{childList:true,subtree:true});bind();
+ syncAll().catch(()=>{});                       // live sync on open
+ setInterval(()=>syncAll().catch(()=>{}),15*60*1000); // and every 15 min
+ document.addEventListener("visibilitychange",()=>{if(!document.hidden)syncAll().catch(()=>{})});
+}};
 })();

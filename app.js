@@ -104,7 +104,7 @@ function toLocalInput(iso){if(!iso)return"";const d=new Date(iso);return `${toKe
 /* state */
 const DEFAULT_TARGETS={startWeightKg:72,targetWeightKg:68,kcal:1550,protein:110,waterMl:3000,steps:10000,restingKcal:1455,sleepNeedH:7.75,lunch:"13:00",snack:"17:00",dinner:"20:00",stop:"20:30",fastingH:16};
 const AI_DEFAULTS={provider:"gemini",apiKey:"",modelGemini:"gemini-2.0-flash",modelOpenai:"gpt-4o-mini"};
-function blankDay(){return{steps:null,activeKcal:null,waterMl:0,weightKg:null,sleep:null,meals:[],gym:[],mealPhotos:[],vitals:{hrv:null,rhr:null},fasting:{start:null,end:null,targetH:16,firstMeal:null,lastMeal:null},waterTicks:{warm:false,beforeLunch:false,beforeDinner:false}}}
+function blankDay(){return{steps:null,activeKcal:null,waterMl:0,weightKg:null,sleep:null,meals:[],gym:[],mealPhotos:[],vitals:{hrv:null,rhr:null,spo2:null,recovery:null,strain:null,source:null},fasting:{start:null,end:null,targetH:16,firstMeal:null,lastMeal:null},waterTicks:{warm:false,beforeLunch:false,beforeDinner:false}}}
 function demoState(){
  const days={},pat=[7.2,6.8,7.9,8.1,6.5,7.4,7,8.3,7.6,6.9,7.8,7.1,8,7.5,7.3,6.7,7.9,8.2,7,7.6,7.4];
  for(let i=20;i>=0;i--){const key=addDays(todayKey(),-i),hours=pat[20-i],wake=new Date(key+"T07:00:00"),bed=new Date(wake-hours*36e5);
@@ -217,14 +217,14 @@ function extractJSON(text){
  return JSON.parse(t.slice(first,last+1));}
 function aiErrorMessage(status,detail){
  const d=detail?` (${detail})`:"";
- if(status===400)return`Bad request — check the model name in More → AI photo analysis.${d}`;
- if(status===401||status===403)return`API key rejected — check the key in More → AI photo analysis.${d}`;
- if(status===404)return`Model not found — check the model name in More → AI photo analysis.${d}`;
+ if(status===400)return`Bad request — check the model name in Settings → AI.${d}`;
+ if(status===401||status===403)return`API key rejected — check the key in Settings → AI.${d}`;
+ if(status===404)return`Model not found — check the model name in Settings → AI.${d}`;
  if(status===429)return`Quota / rate limit reached on your provider account. Wait, or check billing/quota.${d}`;
  return`AI request failed (HTTP ${status}).${d}`;}
 async function callVision(prompt,dataUrl){
  const a=aiSettings();
- if(!a.apiKey)throw new Error("No API key saved yet. Add one in More → AI photo analysis, or enter items manually below.");
+ if(!a.apiKey)throw new Error("No API key saved yet. Add one in Settings → AI, or enter items manually below.");
  const img=splitDataUrl(dataUrl);
  if(!img)throw new Error("That photo could not be read. Try another photo.");
  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),60000);
@@ -311,7 +311,7 @@ function readPhotoResized(file,maxPx=1024){return new Promise(res=>{
 function endFastForMeal(timeStr){const d=day();
  endFastForMeal(timeStr);}
 function aiKeyHintHTML(){return aiSettings().apiKey?"":
- `<p class="muted small">AI needs your own free API key — add it in <button type="button" class="chip-btn" data-goto-more>More → AI photo analysis</button> or enter items manually.</p>`}
+ `<p class="muted small">AI needs your own free API key — add it in <button type="button" class="chip-btn" data-goto-settings>Settings → AI</button> or enter items manually.</p>`}
 /* rendering shell: movable + collapsible cards per tab */
 let activeTab="today";
 const TABS=[["today","Today",'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>'],
@@ -319,6 +319,7 @@ const TABS=[["today","Today",'<circle cx="12" cy="12" r="8"/><circle cx="12" cy=
 ["strain","Strain",'<path d="M13 2 4 14h6l-1 8 9-12h-6z"/>'],
 ["food","Food",'<path d="M5 3v8M9 3v8M7 11v10M17 3c-2 0-3 3-3 6 0 2 1 3 3 3v9M17 3v18"/>'],
 ["history","History",'<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 10h8M8 14h5"/>'],
+["settings","Settings",'<circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/>'],
 ["more","More",'<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>']];
 function card(tab,id,title,summary,body,cls=""){return`<article class="card ${cls}" data-card="${id}" data-tab="${tab}">
  <header class="card-head"><span class="drag" title="Drag to move">⠿</span><h2>${title}</h2>
@@ -754,8 +755,8 @@ function moreCards(){const t=state.targets;
  {id:"ai-photo",title:"AI photo analysis",summary:aiSettings().apiKey?aiProviderLabel()+" · key saved":"no key",body:aiCardHTML()},
  {id:"targets",title:"Targets",summary:`${fmtInt(t.kcal)} kcal · ${t.protein}g`,body:targets},
  {id:"cycle",title:"Cycle",summary:state.cycle.enabled?(ci?`Day ${ci.cycleDay} · ${ci.phase}`:"on"):"off",body:cycleHTML()},
- {id:"integrations",title:"AI · Account · Wearables",summary:"5 AI · cloud DB · Fitbit/Whoop/Gabbit",body:window.HealthIntegrations?HealthIntegrations.cardHTML():""},
- {id:"data",title:"Data",summary:"local only",body:data}];}
+  {id:"data",title:"Data",summary:"local only",body:data}];}
+function settingsCards(){return[{id:"integrations",title:"Settings",summary:"Account · AI · Fitbit / WHOOP / Gabbit live sync",body:window.HealthIntegrations?HealthIntegrations.cardHTML():""}]}
 function cycleHTML(){if(!state.cycle.enabled)
   return`<p class="muted">Off. Turn on to log period dates and see your phase.</p>
    <button class="primary" id="cycle-on">Turn on Cycle</button>`;
@@ -812,7 +813,7 @@ function showRecoveryWhy(){const rec=recovery();
  <p>${rec.band==="green"?"Train as planned today.":rec.band==="yellow"?"Moderate today — cap volume, walk to 10k.":"Rest today — gentle walk or mobility."}</p>
  <p class="muted small">Honesty note: WHOOP's heaviest inputs are HRV + resting HR from a wrist sensor. Here those count only if you enter them manually; otherwise Recovery uses sleep, strain, nutrition, water and weight trend vs your own baseline.</p>`)}
 /* render + bind */
-function renderAll(){const pages={today:todayCards,sleep:sleepCards,strain:strainCards,food:foodCards,history:historyCards,more:moreCards};
+function renderAll(){const pages={today:todayCards,sleep:sleepCards,strain:strainCards,food:foodCards,history:historyCards,more:moreCards,settings:settingsCards};
  $("#app").innerHTML=grid(activeTab,pages[activeTab]());
  $$(".card[data-card]").forEach(c=>c.classList.toggle("closed",!!state.layout.closed[c.dataset.card]));
  $("#tab-title").textContent=TABS.find(t=>t[0]===activeTab)[1];
@@ -993,7 +994,7 @@ function bind(){
   m.kcal=round(m.kcal*ratio);m.protein=Math.round(m.protein*ratio*10)/10;save();renderAll()});
 
  /* AI photo analysis */
- $$("[data-goto-more]").forEach(b=>b.onclick=()=>switchTab("more"));
+ $$("[data-goto-settings]").forEach(b=>b.onclick=()=>switchTab("settings"));
  const mealInput=$("#meal-photo-input");
  if(mealInput)mealInput.onchange=async()=>{const photo=await readPhotoResized(mealInput.files?.[0]);
   if(photo)mealPhotoDraft={photo,status:"idle",error:"",items:[],time:$("#meal-photo-time")?.value||state.targets[foodDraft.meal]};
@@ -1148,10 +1149,10 @@ function showInstallHint(){
 /* init */
 document.addEventListener("DOMContentLoaded",()=>{
  $("#theme-toggle").onclick=()=>{state.theme=document.documentElement.dataset.theme==="dark"?"light":"dark";save();renderAll()};
- $("#sync-pill").onclick=()=>showSheet(`<h2>Sync</h2><p class="muted">Standalone recreation: no Apple Health sync.
-  Steps/sleep/period are demo or manual here. In the Muse app they sync automatically / from phone use.</p>
-  <form id="sync-form" class="form"><label>Steps today <input name="steps" type="number" min="0" value="${day().steps??""}"></label>
-  <button class="primary" type="submit">Save steps</button></form>`);
+ $("#sync-pill").onclick=async()=>{const b=$("#sync-pill");b.textContent="↻ Syncing…";
+  try{const r=window.HealthIntegrations?await HealthIntegrations.syncAll():null;
+   b.textContent=r?"✓ Synced":"↻ Sync";if(!r)switchTab("settings");}
+  catch(e){b.textContent="↻ Sync";showSheet(`<h2>Sync</h2><p class="muted">${esc(e.message)}</p><p class="muted small">Connect Fitbit / WHOOP / Gabbit in Settings — after one-time connect, sync is automatic.</p>`)}};
  document.addEventListener("submit",e=>{if(e.target.id==="sync-form"){e.preventDefault();
   day().steps=Number(new FormData(e.target).get("steps"))||null;save();
   $("#sheet-backdrop").hidden=true;renderAll()}});
