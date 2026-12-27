@@ -405,3 +405,12 @@ cached `app.js`/`styles.css`. If you changed the data shape, bump
 | `styles.css` | Exact palettes, heroes, dials, cards, calendar |
 | `app.js` | State, recovery/strain/fasting/cycle maths, rendering, wiring |
 | `README.md` | This guide |
+
+## AI extensions · cloud DB · wearables (new)
+More → **AI · Account · Wearables**: 5 AI options for Android + iOS
+(ChatGPT, Gemini, Claude via your own API key; Copilot and Meta AI as
+sign-in links — they offer no public consumer API key), a secure per-user
+cloud database (Supabase + Row-Level Security, each person sees only their
+own data), and Fitbit / WHOOP / Gabbit Ring connect toggles.
+Owner one-time setup: see [SETUP.md](SETUP.md). No personal data in this
+repo — demo seed only, labelled.

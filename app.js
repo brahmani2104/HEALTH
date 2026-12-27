@@ -754,6 +754,7 @@ function moreCards(){const t=state.targets;
  {id:"ai-photo",title:"AI photo analysis",summary:aiSettings().apiKey?aiProviderLabel()+" · key saved":"no key",body:aiCardHTML()},
  {id:"targets",title:"Targets",summary:`${fmtInt(t.kcal)} kcal · ${t.protein}g`,body:targets},
  {id:"cycle",title:"Cycle",summary:state.cycle.enabled?(ci?`Day ${ci.cycleDay} · ${ci.phase}`:"on"):"off",body:cycleHTML()},
+ {id:"integrations",title:"AI · Account · Wearables",summary:"5 AI · cloud DB · Fitbit/Whoop/Gabbit",body:window.HealthIntegrations?HealthIntegrations.cardHTML():""},
  {id:"data",title:"Data",summary:"local only",body:data}];}
 function cycleHTML(){if(!state.cycle.enabled)
   return`<p class="muted">Off. Turn on to log period dates and see your phase.</p>
@@ -1160,3 +1161,6 @@ document.addEventListener("DOMContentLoaded",()=>{
  if("serviceWorker" in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("sw.js").catch(()=>{});
  setInterval(()=>{const typing=/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName||"");
   if(!typing&&(activeTab==="today"||activeTab==="food"))renderAll()},60000);});
+
+window.__healthApp={getState:()=>state,save,renderAll,todayKey,ensureDay};
+if(window.HealthIntegrations)HealthIntegrations.init();
